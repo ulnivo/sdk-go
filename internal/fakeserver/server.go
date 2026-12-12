@@ -35,6 +35,9 @@ type Server struct {
 	Limits    api.Limits
 	// ChangeManifest, when set, edits every manifest before it is sent.
 	ChangeManifest func(*api.Manifest)
+	// HoldReads, when positive, makes chunk reads wait until that many were in flight at once (at most 3 seconds),
+	// so a test can see parallelism without depending on timing.
+	HoldReads int
 
 	t       testing.TB
 	http    *httptest.Server
@@ -276,6 +279,7 @@ func (s *Server) handleGetChunk(w http.ResponseWriter, r *http.Request) {
 	defer s.chunkReadsNow.Add(-1)
 	for seen := s.MaxReadsSeen.Load(); now > seen && !s.MaxReadsSeen.CompareAndSwap(seen, now); seen = s.MaxReadsSeen.Load() {
 	}
+	s.holdReads(r)
 	if int(now) > s.Limits.MaxChunksInFlight {
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many chunks at once", 1)
 		return
@@ -406,4 +410,16 @@ func cipherSize(f *storedFile) int64 {
 		n += int64(len(c))
 	}
 	return n
+}
+
+// holdReads waits until HoldReads chunk reads were in flight together.
+func (s *Server) holdReads(r *http.Request) {
+	deadline := time.Now().Add(3 * time.Second)
+	for s.HoldReads > 0 && int(s.MaxReadsSeen.Load()) < s.HoldReads && time.Now().Before(deadline) {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(time.Millisecond):
+		}
+	}
 }

@@ -102,6 +102,7 @@ func TestOpenRefusesBadTokens(t *testing.T) {
 func TestDownloadManyChunks(t *testing.T) {
 	e := newEnv(t)
 	data := randomData(e.srv.ChunkSize*7 + 123)
+	e.srv.HoldReads = 2
 	id := e.srv.AddFile("movie.mkv", "video/x-matroska", data)
 
 	var dst memFile

@@ -20,7 +20,7 @@ func TestCommittedSpecIsSelfContained(t *testing.T) {
 		}
 	}
 	for _, m := range refPattern.FindAllStringSubmatch(text, -1) {
-		if !regexp.MustCompile(`(?m)^    ` + m[2] + `:$`).MatchString(text) {
+		if !regexp.MustCompile(`(?m)^    ` + m[2] + `:\r?$`).MatchString(text) {
 			t.Errorf("reference to %s/%s does not resolve", m[1], m[2])
 		}
 	}
