@@ -1,0 +1,1042 @@
+# Ulnivo HTTP API: the endpoints an app, script or SDK uses with an API token.
+openapi: 3.1.0
+info:
+  title: Ulnivo API
+  version: '1'
+  description: 'The HTTP API of one Ulnivo server, under `/api/v1`. Everything stored is end-to-end encrypted by the client:
+    the server only ever sees sealed bytes, so a client must also implement `spec/WIRE-FORMAT.md` and pass `spec/vectors.json`.
+
+
+    **Free service, no promises.** Ulnivo may change limits, break the API or stop (with notice if possible). The one promise:
+    inside `/api/v1` changes are additive (new fields, new error codes, new endpoints), and readers keep every format version.
+
+
+    **Credentials.** API token: `Authorization: Bearer ulnivo_pat_<authPart>` (never send the unlock part after the dot).
+
+
+    **Limits.** Read `GET /limits` first. Chunk uploads: one chunk at a time per token, and a server-wide gate; busy answers
+    carry `Retry-After`. Errors: see `Error` and `ErrorCode`.
+
+
+    **Typical upload with a token (scope `upload`).** `GET /api-token/key-material` (get `userId`, open the account key) →
+    `POST /drives/{userId}/uploads` → for each sealed chunk `PUT .../chunks/{index}` (skip the indexes in `GET .../uploads/{fileId}`)
+    → `POST .../complete`. **Typical download (scope `read`).** `GET .../files` → `GET .../files/{fileId}/manifest` → `GET
+    .../chunks/{index}` in parallel within `maxChunksInFlight`.'
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+- url: /api/v1
+tags:
+- name: sdk
+  description: Stable, for apps and SDKs.
+paths:
+  /limits:
+    get:
+      summary: What this caller may do now
+      tags:
+      - sdk
+      security:
+      - apiToken: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Limits'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      description: Any scope. Keeps answering while the API is paused or switched off, with `apiState` and `retryAfterSeconds`
+        saying so.
+  /api-token/key-material:
+    get:
+      summary: The token's own description and key material
+      tags:
+      - sdk
+      security:
+      - apiToken: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenKeyMaterial'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+      description: Any scope. Send only the part of the token before the dot as the bearer value; sending the unlock part
+        is refused (`api_token_unlock_part_sent`).
+  /drives/{driveOwnerId}/uploads:
+    post:
+      summary: Start an upload
+      tags:
+      - sdk
+      security:
+      - apiToken: []
+      responses:
+        '201':
+          description: Started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StartUploadResponse'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          description: '413 `storage_full`: the drive holds as much as its kind of owner may (setting `user.max_stored_bytes`,
+            `organization.max_stored_bytes`); delete files to make room. Also 413 `file_too_large` for a file above the largest
+            size.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/Busy'
+      description: Scope `upload`. Checks the daily upload allowance. The file is invisible until complete.
+      parameters:
+      - name: driveOwnerId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 'The drive: the user''s own id for the personal drive, or an organization id.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartUploadRequest'
+  /drives/{driveOwnerId}/uploads/{fileId}:
+    get:
+      summary: Which chunks are stored
+      tags:
+      - sdk
+      security:
+      - apiToken: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadStatus'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      description: Scope `upload`. Use it to resume.
+      parameters:
+      - name: driveOwnerId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 'The drive: the user''s own id for the personal drive, or an organization id.'
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          type: string
+  /drives/{driveOwnerId}/uploads/{fileId}/chunks/{index}:
+    put:
+      summary: Store one sealed chunk
+      tags:
+      - sdk
+      security:
+      - apiToken: []
+      responses:
+        '204':
+          description: Stored.
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '408':
+          description: '`upload_timed_out`: the body stalled or took too long; the connection is closed. Send the chunk again.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: '`already_exists`: that index is already stored (a resumed upload skips stored chunks).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: '413 `storage_full`: the drive holds as much as its kind of owner may (setting `user.max_stored_bytes`,
+            `organization.max_stored_bytes`); delete files to make room. Also 413 `file_too_large` for a file above the largest
+            size.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/Busy'
+        '503':
+          $ref: '#/components/responses/Busy'
+      description: Scope `upload`.
+      parameters:
+      - name: driveOwnerId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 'The drive: the user''s own id for the personal drive, or an organization id.'
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: index
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+        description: 'The sealed chunk. Content-Length is required. A failed chunk leaves nothing behind: send it again. One
+          chunk at a time per token.'
+  /drives/{driveOwnerId}/uploads/{fileId}/complete:
+    post:
+      summary: Finish an upload
+      tags:
+      - sdk
+      security:
+      - apiToken: []
+      responses:
+        '200':
+          description: The file now exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadedFile'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: '`conflict`: chunks are missing or the file is already complete.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      description: Scope `upload`.
+      parameters:
+      - name: driveOwnerId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 'The drive: the user''s own id for the personal drive, or an organization id.'
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompleteUploadRequest'
+  /drives/{driveOwnerId}/files:
+    get:
+      summary: List files
+      tags:
+      - sdk
+      security:
+      - apiToken: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileList'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      description: Scope `read`.
+      parameters:
+      - name: driveOwnerId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 'The drive: the user''s own id for the personal drive, or an organization id.'
+      - name: cursor
+        in: query
+        schema:
+          type: string
+      - name: limit
+        in: query
+        schema:
+          type: integer
+      - name: folderId
+        in: query
+        schema:
+          type: string
+        description: A folder id, or `root` for the top level. Without it, files anywhere.
+      - name: includeSubfolders
+        in: query
+        schema:
+          type: boolean
+        description: Needs a folderId that names a folder.
+      - name: tagId
+        in: query
+        schema:
+          type: array
+          items:
+            type: string
+        style: form
+        explode: true
+  /drives/{driveOwnerId}/files/{fileId}/manifest:
+    get:
+      summary: Chunk list of a file
+      tags:
+      - sdk
+      security:
+      - apiToken: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Manifest'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      description: Scope `read`.
+      parameters:
+      - name: driveOwnerId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 'The drive: the user''s own id for the personal drive, or an organization id.'
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          type: string
+  /drives/{driveOwnerId}/files/{fileId}/chunks/{index}:
+    get:
+      summary: Download one sealed chunk
+      tags:
+      - sdk
+      security:
+      - apiToken: []
+      responses:
+        '200':
+          description: The sealed chunk (or the part asked for with Range).
+          headers:
+            ETag:
+              schema:
+                type: string
+            Repr-Digest:
+              schema:
+                type: string
+              description: sha-256 of the whole sealed chunk.
+            Content-Digest:
+              schema:
+                type: string
+            Accept-Ranges:
+              schema:
+                type: string
+            Content-Range:
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Part of the chunk (Range).
+        '304':
+          description: Not modified (If-None-Match).
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '416':
+          description: '`range_not_satisfiable`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/Busy'
+        '503':
+          $ref: '#/components/responses/Busy'
+      description: Scope `read`.
+      parameters:
+      - name: driveOwnerId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 'The drive: the user''s own id for the personal drive, or an organization id.'
+      - name: fileId
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: index
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: Range
+        in: header
+        schema:
+          type: string
+        description: One byte range inside the chunk.
+      - name: If-None-Match
+        in: header
+        schema:
+          type: string
+  /drives/{driveOwnerId}/folders:
+    get:
+      summary: List folders
+      tags:
+      - sdk
+      security:
+      - apiToken: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FolderList'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      description: Scope `read`.
+      parameters:
+      - name: driveOwnerId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 'The drive: the user''s own id for the personal drive, or an organization id.'
+  /drives/{driveOwnerId}/tags:
+    get:
+      summary: List tags
+      tags:
+      - sdk
+      security:
+      - apiToken: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TagList'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      description: Scope `read`.
+      parameters:
+      - name: driveOwnerId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 'The drive: the user''s own id for the personal drive, or an organization id.'
+components:
+  securitySchemes:
+    apiToken:
+      type: http
+      scheme: bearer
+      description: '`ulnivo_pat_<authPart>` (the part before the dot).'
+  schemas:
+    Error:
+      type: object
+      description: 'Every error has this body (media type application/json). `code` is stable: switch on it, never on `detail`.'
+      required:
+      - title
+      - status
+      - code
+      - detail
+      properties:
+        title:
+          type: string
+        status:
+          type: integer
+        code:
+          $ref: '#/components/schemas/ErrorCode'
+        detail:
+          type: string
+    ErrorCode:
+      type: string
+      enum:
+      - allowance_exhausted
+      - already_exists
+      - api_budget_exhausted
+      - api_disabled
+      - api_token_unlock_part_sent
+      - conflict
+      - deletion_incomplete
+      - drive_not_allowed
+      - file_too_large
+      - folder_cycle
+      - folder_not_empty
+      - folder_too_deep
+      - forbidden
+      - insufficient_scope
+      - internal_error
+      - invalid_api_key
+      - invalid_api_token
+      - invalid_credentials
+      - invalid_input
+      - invalid_member_target
+      - invalid_organization_name
+      - invalid_request
+      - invalid_role
+      - invalid_sealed_item
+      - invalid_sealed_key
+      - invalid_token
+      - key_version_changed
+      - last_owner
+      - limit_reached
+      - members_changed
+      - missing_api_key
+      - missing_token
+      - not_found
+      - range_not_satisfiable
+      - rate_limited
+      - request_too_large
+      - rotation_required
+      - server_busy
+      - storage_full
+      - too_many_api_token_attempts
+      - too_many_api_tokens
+      - too_many_downloads_from_address
+      - too_many_downloads_of_file
+      - too_many_login_attempts
+      - too_many_registrations
+      - too_many_verification_requests
+      - upload_timed_out
+      - user_not_found
+      - verification_code_attempts_exceeded
+      - verification_code_expired
+      - verification_code_resend_too_soon
+      - verification_code_wrong
+      - verification_email_failed
+      - wrong_current_password
+      description: 'Stable error codes. A code never changes its meaning or its status; new codes may be added.
+
+
+        | code | status | meaning |
+
+        |---|---|---|
+
+        | `allowance_exhausted` | 429 | this account has used its allowance of bytes for now |
+
+        | `already_exists` | 409 | this already exists |
+
+        | `api_budget_exhausted` | 503 | the API has used its share of this month''s traffic, try again later |
+
+        | `api_disabled` | 503 | the API is switched off for now |
+
+        | `api_token_unlock_part_sent` | 401 | send only the part of the token before the dot; the part after the dot never
+        leaves your device (create a new token if this one was sent by mistake) |
+
+        | `conflict` | 409 | the operation conflicts with the current state |
+
+        | `deletion_incomplete` | 503 | the file is hidden, but some of its data could not be removed from storage yet: repeat
+        the delete request to finish |
+
+        | `drive_not_allowed` | 403 | this token may not use this drive |
+
+        | `file_too_large` | 413 | the file is larger than the allowed maximum |
+
+        | `folder_cycle` | 409 | a folder cannot be moved into itself or into one of its own folders |
+
+        | `folder_not_empty` | 409 | the folder still holds files or folders |
+
+        | `folder_too_deep` | 409 | the folders would be nested deeper than allowed |
+
+        | `forbidden` | 403 | you are not allowed to do this |
+
+        | `insufficient_scope` | 403 | this token does not have the scope this endpoint needs |
+
+        | `internal_error` | 500 | a server fault; the cause is only in the server log |
+
+        | `invalid_api_key` | 401 | the API key is missing, invalid or revoked |
+
+        | `invalid_api_token` | 401 | the API token is missing, invalid, expired or revoked |
+
+        | `invalid_credentials` | 401 | the email or the password is wrong |
+
+        | `invalid_input` | 400 | the input is not valid |
+
+        | `invalid_member_target` | 400 | give either an email or a user id |
+
+        | `invalid_organization_name` | 400 | the organization name must be 1 to 100 characters of text |
+
+        | `invalid_request` | 400 | the HTTP request itself is wrong (bad JSON, a missing header) |
+
+        | `invalid_role` | 400 | the role must be owner, admin, member or viewer |
+
+        | `invalid_sealed_item` | 400 | the sealed item is not valid |
+
+        | `invalid_sealed_key` | 400 | the sealed organization key is not valid |
+
+        | `invalid_token` | 401 | the token is missing, invalid, expired or already used |
+
+        | `key_version_changed` | 409 | the organization key changed while you were adding this person: try again |
+
+        | `last_owner` | 409 | an organization needs at least one owner: make someone else an owner first |
+
+        | `limit_reached` | 409 | the drive has reached the limit for this |
+
+        | `members_changed` | 409 | the members changed while the new key was being made: try again |
+
+        | `missing_api_key` | 401 | send the admin API key in the ''X-API-Key'' header |
+
+        | `missing_token` | 401 | send the access token as ''Authorization: Bearer <token>'' |
+
+        | `not_found` | 404 | not found / no such endpoint |
+
+        | `range_not_satisfiable` | 416 | the requested byte range is outside the file |
+
+        | `rate_limited` | 429 | this token is already reading as many chunks as it may at the same time, wait for one to
+        finish |
+
+        | `request_too_large` | 413 | the request body is above the allowed size |
+
+        | `rotation_required` | 400 | removing a member needs a new organization key sealed for everyone who stays |
+
+        | `server_busy` | 503 | the server is busy with other transfers, try again shortly |
+
+        | `storage_full` | 413 | this drive has used all the storage it may have, delete files to make room |
+
+        | `too_many_api_token_attempts` | 429 | too many wrong API tokens were sent from this address, wait a while and try
+        again |
+
+        | `too_many_api_tokens` | 409 | the account already has the most API tokens it may have, revoke one first |
+
+        | `too_many_downloads_from_address` | 429 | too many downloads from your address at the same time, wait for one to
+        finish and try again |
+
+        | `too_many_downloads_of_file` | 429 | this file is being downloaded by too many people right now, try again shortly
+        |
+
+        | `too_many_login_attempts` | 429 | too many sign-in attempts, wait a while and try again |
+
+        | `too_many_registrations` | 429 | too many accounts were made from this address lately, wait a while and try again
+        |
+
+        | `too_many_verification_requests` | 429 | too many verification codes were requested, wait a while and try again
+        |
+
+        | `upload_timed_out` | 408 | the upload stopped arriving or took too long |
+
+        | `user_not_found` | 404 | no account was found for this person |
+
+        | `verification_code_attempts_exceeded` | 400 | too many wrong codes were entered, ask for a new code |
+
+        | `verification_code_expired` | 400 | the verification code has expired or was never requested, ask for a new one
+        |
+
+        | `verification_code_resend_too_soon` | 429 | a code was just sent, wait a little before asking for another |
+
+        | `verification_code_wrong` | 400 | the verification code is wrong |
+
+        | `verification_email_failed` | 503 | the verification email could not be sent, try again later |
+
+        | `wrong_current_password` | 400 | the current password is wrong |'
+    Limits:
+      type: object
+      properties:
+        apiState:
+          type: string
+          enum:
+          - ok
+          - reduced
+          - paused
+          - disabled
+          description: 'ok: normal. reduced: the API share of the month passed the reduced mark, speeds are lower. paused:
+            chunk reads and uploads are refused until the month ends. disabled: the kill switch is on.'
+        maxChunksInFlight:
+          type: integer
+          description: Chunk transfers this token may run at once, all files together.
+        maxChunksInFlightPerFile:
+          type: integer
+        bytesPerSecond:
+          oneOf:
+          - type: integer
+            format: int64
+          - type: 'null'
+        remainingDownloadBytesToday:
+          oneOf:
+          - type: integer
+            format: int64
+          - type: 'null'
+        remainingDownloadBytesThisMonth:
+          oneOf:
+          - type: integer
+            format: int64
+          - type: 'null'
+        remainingUploadBytesToday:
+          oneOf:
+          - type: integer
+            format: int64
+          - type: 'null'
+        maxFileSizeBytes:
+          type: integer
+          format: int64
+        chunkSizeBytes:
+          type: integer
+          format: int64
+          description: Plaintext bytes in a chunk except the last. A sealed chunk is 16 bytes longer.
+        retryAfterSeconds:
+          oneOf:
+          - type: integer
+            format: int64
+          - type: 'null'
+    TokenKeyMaterial:
+      type: object
+      description: What a program that holds the whole token needs to open the account keys, and who the token is. The unlock
+        part (after the dot in the token) opens `wrappedAccountKey`; see spec/WIRE-FORMAT.md.
+      properties:
+        tokenId:
+          type: string
+        userId:
+          type: string
+          description: 'The account the token acts for. It is also the id of the personal drive: use it as {driveOwnerId}.'
+        kind:
+          type: string
+          enum:
+          - api
+          - app
+        scopes:
+          type: array
+          items:
+            type: string
+            enum:
+            - read
+            - upload
+        driveIds:
+          type: array
+          items:
+            type: string
+          description: Drives the token is limited to; empty means every drive the user can reach.
+        expiresAt:
+          type: string
+          format: date-time
+        wrappedAccountKey:
+          type: string
+          description: The account key wrapped by the unlock part (wrapped key v2, purpose account-key/api-token). Base64url
+            without padding, strict.
+        publicKey:
+          type: string
+          description: P-256 public key, 65 bytes. Base64url without padding, strict.
+        wrappedPrivateKey:
+          type: string
+          description: The private key wrapped by the account key. Base64url without padding, strict.
+    StartUploadRequest:
+      type: object
+      properties:
+        folderId:
+          oneOf:
+          - type: string
+          - type: 'null'
+    StartUploadResponse:
+      type: object
+      properties:
+        fileId:
+          type: string
+        chunkSizeBytes:
+          type: integer
+          format: int64
+        maxFileSizeBytes:
+          type: integer
+          format: int64
+    UploadStatus:
+      type: object
+      properties:
+        fileId:
+          type: string
+        chunkSizeBytes:
+          type: integer
+          format: int64
+        maxFileSizeBytes:
+          type: integer
+          format: int64
+        storedChunkIndexes:
+          type: array
+          items:
+            type: integer
+          description: Chunks already stored; a resumed upload sends the others.
+    CompleteUploadRequest:
+      type: object
+      required:
+      - chunkCount
+      - encryptedMetadata
+      - wrappedDataKey
+      - noncePrefix
+      - keyVersion
+      properties:
+        chunkCount:
+          type: integer
+        encryptedMetadata:
+          type: string
+          description: File metadata v3. Base64url without padding, strict.
+        wrappedDataKey:
+          type: string
+          description: The file key wrapped v2 by the account key or the organization key. Base64url without padding, strict.
+        noncePrefix:
+          type: string
+          description: The 8-byte per-file nonce prefix. Base64url without padding, strict.
+        keyVersion:
+          type: integer
+    UploadedFile:
+      type: object
+      properties:
+        id:
+          type: string
+        ownerId:
+          type: string
+        folderId:
+          oneOf:
+          - type: string
+          - type: 'null'
+        createdBy:
+          type: string
+        cipherSizeBytes:
+          type: integer
+          format: int64
+        chunkSizeBytes:
+          type: integer
+          format: int64
+        keyVersion:
+          type: integer
+    FileSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        ownerId:
+          type: string
+        folderId:
+          oneOf:
+          - type: string
+          - type: 'null'
+        tagIds:
+          type: array
+          items:
+            type: string
+        createdBy:
+          type: string
+        encryptedMetadata:
+          type: string
+        wrappedDataKey:
+          type: string
+        noncePrefix:
+          type: string
+        keyVersion:
+          type: integer
+        cipherSizeBytes:
+          type: integer
+          format: int64
+        chunkSizeBytes:
+          type: integer
+          format: int64
+        createdAt:
+          type: string
+          format: date-time
+    FileList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FileSummary'
+        nextCursor:
+          oneOf:
+          - type: string
+          - type: 'null'
+    Manifest:
+      type: object
+      properties:
+        fileId:
+          type: string
+        chunkSizeBytes:
+          type: integer
+          format: int64
+        sealedChunkSizeBytes:
+          type: integer
+          format: int64
+        cipherSizeBytes:
+          type: integer
+          format: int64
+        chunkCount:
+          type: integer
+        keyVersion:
+          type: integer
+        noncePrefix:
+          type: string
+        wrappedDataKey:
+          type: string
+        encryptedMetadata:
+          type: string
+        chunks:
+          type: array
+          items:
+            type: object
+            properties:
+              index:
+                type: integer
+              sealedSizeBytes:
+                type: integer
+                format: int64
+              sha256:
+                oneOf:
+                - type: string
+                  description: Hex SHA-256 of the sealed chunk, or null when not known.
+                - type: 'null'
+    Folder:
+      type: object
+      properties:
+        id:
+          type: string
+        parentId:
+          oneOf:
+          - type: string
+          - type: 'null'
+        depth:
+          type: integer
+        wrappedKey:
+          type: string
+        encryptedMetadata:
+          type: string
+        keyVersion:
+          type: integer
+        createdBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    FolderList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Folder'
+    Tag:
+      type: object
+      properties:
+        id:
+          type: string
+        wrappedKey:
+          type: string
+        encryptedMetadata:
+          type: string
+        keyVersion:
+          type: integer
+        createdBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    TagList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Tag'
+  responses:
+    Unauthorized:
+      description: '401: no valid session or token (`missing_token`, `invalid_token`, `invalid_api_token`, `api_token_unlock_part_sent`).
+        Carries a WWW-Authenticate header.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: '403: `insufficient_scope`, `drive_not_allowed` or `forbidden`.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: '404 `not_found`: also for something that exists but is not yours.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Busy:
+      description: '503 `server_busy`, `api_disabled`, `api_budget_exhausted` (or 429 `rate_limited`, `allowance_exhausted`):
+        wait for Retry-After seconds, then try again.'
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+          description: Seconds to wait.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Invalid:
+      description: '400: `invalid_input` or `invalid_request`; `detail` says what.'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

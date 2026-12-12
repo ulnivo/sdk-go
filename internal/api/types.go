@@ -1,0 +1,115 @@
+package api
+
+import "time"
+
+// Limits is the answer of GET /limits.
+type Limits struct {
+	APIState                        string `json:"apiState"`
+	MaxChunksInFlight               int    `json:"maxChunksInFlight"`
+	MaxChunksInFlightPerFile        int    `json:"maxChunksInFlightPerFile"`
+	BytesPerSecond                  *int64 `json:"bytesPerSecond"`
+	RemainingDownloadBytesToday     *int64 `json:"remainingDownloadBytesToday"`
+	RemainingDownloadBytesThisMonth *int64 `json:"remainingDownloadBytesThisMonth"`
+	RemainingUploadBytesToday       *int64 `json:"remainingUploadBytesToday"`
+	MaxFileSizeBytes                int64  `json:"maxFileSizeBytes"`
+	ChunkSizeBytes                  int64  `json:"chunkSizeBytes"`
+	RetryAfterSeconds               *int64 `json:"retryAfterSeconds"`
+}
+
+// KeyMaterial is the answer of GET /api-token/key-material.
+type KeyMaterial struct {
+	TokenID           string    `json:"tokenId"`
+	UserID            string    `json:"userId"`
+	Kind              string    `json:"kind"`
+	Scopes            []string  `json:"scopes"`
+	DriveIDs          []string  `json:"driveIds"`
+	ExpiresAt         time.Time `json:"expiresAt"`
+	WrappedAccountKey string    `json:"wrappedAccountKey"`
+	PublicKey         string    `json:"publicKey"`
+	WrappedPrivateKey string    `json:"wrappedPrivateKey"`
+}
+
+// FileSummary is one entry of a file list.
+type FileSummary struct {
+	ID                string    `json:"id"`
+	OwnerID           string    `json:"ownerId"`
+	FolderID          *string   `json:"folderId"`
+	TagIDs            []string  `json:"tagIds"`
+	CreatedBy         string    `json:"createdBy"`
+	EncryptedMetadata string    `json:"encryptedMetadata"`
+	WrappedDataKey    string    `json:"wrappedDataKey"`
+	NoncePrefix       string    `json:"noncePrefix"`
+	KeyVersion        int       `json:"keyVersion"`
+	CipherSizeBytes   int64     `json:"cipherSizeBytes"`
+	ChunkSizeBytes    int64     `json:"chunkSizeBytes"`
+	CreatedAt         time.Time `json:"createdAt"`
+}
+
+// FileList is one page of files.
+type FileList struct {
+	Items      []FileSummary `json:"items"`
+	NextCursor *string       `json:"nextCursor"`
+}
+
+// ListFilesParams selects files; zero fields are left out.
+type ListFilesParams struct {
+	FolderID string
+	Cursor   string
+	Limit    int
+}
+
+// ManifestChunk describes one stored chunk; SHA256 is empty when the server does not know it.
+type ManifestChunk struct {
+	Index           int     `json:"index"`
+	SealedSizeBytes int64   `json:"sealedSizeBytes"`
+	SHA256          *string `json:"sha256"`
+}
+
+// Manifest is the answer of GET .../files/{fileId}/manifest.
+type Manifest struct {
+	FileID               string          `json:"fileId"`
+	ChunkSizeBytes       int64           `json:"chunkSizeBytes"`
+	SealedChunkSizeBytes int64           `json:"sealedChunkSizeBytes"`
+	CipherSizeBytes      int64           `json:"cipherSizeBytes"`
+	ChunkCount           int             `json:"chunkCount"`
+	KeyVersion           int             `json:"keyVersion"`
+	NoncePrefix          string          `json:"noncePrefix"`
+	WrappedDataKey       string          `json:"wrappedDataKey"`
+	EncryptedMetadata    string          `json:"encryptedMetadata"`
+	Chunks               []ManifestChunk `json:"chunks"`
+}
+
+// StartedUpload is the answer of POST .../uploads.
+type StartedUpload struct {
+	FileID           string `json:"fileId"`
+	ChunkSizeBytes   int64  `json:"chunkSizeBytes"`
+	MaxFileSizeBytes int64  `json:"maxFileSizeBytes"`
+}
+
+// UploadStatus is the answer of GET .../uploads/{fileId}.
+type UploadStatus struct {
+	FileID             string `json:"fileId"`
+	ChunkSizeBytes     int64  `json:"chunkSizeBytes"`
+	MaxFileSizeBytes   int64  `json:"maxFileSizeBytes"`
+	StoredChunkIndexes []int  `json:"storedChunkIndexes"`
+}
+
+// CompleteUpload is the body of POST .../uploads/{fileId}/complete.
+type CompleteUpload struct {
+	ChunkCount        int    `json:"chunkCount"`
+	EncryptedMetadata string `json:"encryptedMetadata"`
+	WrappedDataKey    string `json:"wrappedDataKey"`
+	NoncePrefix       string `json:"noncePrefix"`
+	KeyVersion        int    `json:"keyVersion"`
+}
+
+// UploadedFile is the answer of POST .../uploads/{fileId}/complete.
+type UploadedFile struct {
+	ID              string  `json:"id"`
+	OwnerID         string  `json:"ownerId"`
+	FolderID        *string `json:"folderId"`
+	CreatedBy       string  `json:"createdBy"`
+	CipherSizeBytes int64   `json:"cipherSizeBytes"`
+	ChunkSizeBytes  int64   `json:"chunkSizeBytes"`
+	KeyVersion      int     `json:"keyVersion"`
+}

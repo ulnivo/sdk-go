@@ -1,0 +1,21 @@
+# Build output and binaries
+dist/
+*.exe
+*.test
+*.out
+
+# Local settings and secrets
+.env
+.env.*
+config.json
+*.ulnivo-part
+*.ulnivo-part.json
+
+# Local Go workspace and editor files
+go.work
+go.work.sum
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
