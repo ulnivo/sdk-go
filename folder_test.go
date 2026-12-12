@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/ulnivo/sdk-go/internal/api"
 	"github.com/ulnivo/sdk-go/internal/fakeserver"
 )
 
@@ -154,4 +156,208 @@ func TestDownloadToFolderRestartsWhenTheRecordDoesNotMatch(t *testing.T) {
 	if got, _ := os.ReadFile(path); !bytes.Equal(got, data) {
 		t.Error("file differs")
 	}
+}
+
+// interrupt downloads a 10-chunk file into dir and fails at the last chunk, leaving a part file and a record.
+func interrupt(t *testing.T, e *env, dir string) (File, sidecar) {
+	t.Helper()
+	data := randomData(e.srv.ChunkSize * 10)
+	id := e.srv.AddFile("big.bin", "application/octet-stream", data)
+	e.srv.Inject(pathHas("/chunks/9"), fakeserver.Fault{Status: 400, Code: "invalid_input"}, 1)
+	_, file, err := e.eng.DownloadToFolder(context.Background(), id, dir, FolderDownloadOptions{})
+	if err == nil {
+		t.Fatal("download should have failed")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "big.bin"+partSuffix+sidecarSuffix))
+	if err != nil {
+		t.Fatalf("no resume record after a failure: %v", err)
+	}
+	var record sidecar
+	if err := json.Unmarshal(raw, &record); err != nil {
+		t.Fatal(err)
+	}
+	if len(record.Done) == 0 || len(record.Done) >= 10 {
+		t.Fatalf("done = %v, want some but not all chunks", record.Done)
+	}
+	return file, record
+}
+
+// finishAndCheck reruns the download and checks the result and how many chunks were fetched.
+func finishAndCheck(t *testing.T, e *env, file File, dir string, wantFetched int) {
+	t.Helper()
+	before := e.srv.Requests("/chunks/")
+	path, _, err := e.eng.DownloadToFolder(context.Background(), file.ID, dir, FolderDownloadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fetched := e.srv.Requests("/chunks/") - before; fetched != wantFetched {
+		t.Errorf("second run fetched %d chunks, want %d", fetched, wantFetched)
+	}
+	_, _, want := e.srv.OpenFile(file.ID)
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, want) {
+		t.Error("finished file differs")
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("folder holds %d entries after success, want only the file", len(entries))
+	}
+}
+
+func TestDownloadToFolderCancelThenResume(t *testing.T) {
+	e := newEnv(t)
+	data := randomData(e.srv.ChunkSize * 12)
+	id := e.srv.AddFile("big.bin", "application/octet-stream", data)
+	dir := t.TempDir()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	_, file, err := e.eng.DownloadToFolder(ctx, id, dir, FolderDownloadOptions{Progress: func(p Progress) {
+		if p.ChunksDone == 3 {
+			cancel()
+		}
+	}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	partial, ok := FindPartialDownload(file, dir)
+	if !ok || partial.ChunksDone < 3 || partial.ChunksDone >= 12 {
+		t.Fatalf("partial = %+v, %v; want 3 or more but not all chunks", partial, ok)
+	}
+
+	var first, last Progress
+	before := e.srv.Requests("/chunks/")
+	path, _, err := e.eng.DownloadToFolder(context.Background(), id, dir, FolderDownloadOptions{Progress: func(p Progress) {
+		if first.ChunksTotal == 0 {
+			first = p
+		}
+		last = p
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fetched := e.srv.Requests("/chunks/") - before; fetched != 12-partial.ChunksDone {
+		t.Errorf("fetched %d chunks, want %d", fetched, 12-partial.ChunksDone)
+	}
+	if first.ChunksTotal != 12 || last.ChunksDone != 12 || last.BytesDone != int64(len(data)) {
+		t.Errorf("progress first = %+v, last = %+v; finished chunks must be counted", first, last)
+	}
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, data) {
+		t.Error("resumed file differs")
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("folder holds %d entries after success", len(entries))
+	}
+}
+
+func TestFindAndDiscardPartialDownload(t *testing.T) {
+	e := newEnv(t)
+	dir := t.TempDir()
+	file, record := interrupt(t, e, dir)
+
+	partial, ok := FindPartialDownload(file, dir)
+	if !ok {
+		t.Fatal("no partial download found")
+	}
+	if partial.ChunksDone != len(record.Done) || partial.ChunksTotal != 10 || partial.BytesTotal != file.Size ||
+		partial.BytesDone != int64(len(record.Done)*e.srv.ChunkSize) || filepath.Base(partial.Path) != "big.bin"+partSuffix {
+		t.Errorf("partial = %+v, record has %d chunks", partial, len(record.Done))
+	}
+
+	if err := DiscardPartialDownload(file, dir); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("%d entries left after discard", len(entries))
+	}
+	if _, ok := FindPartialDownload(file, dir); ok {
+		t.Error("partial still found after discard")
+	}
+	if err := DiscardPartialDownload(file, dir); err != nil {
+		t.Errorf("discarding nothing: %v", err)
+	}
+	finishAndCheck(t, e, file, dir, 10)
+}
+
+func TestFindPartialDownloadIgnoresOtherFiles(t *testing.T) {
+	e := newEnv(t)
+	dir := t.TempDir()
+	file, _ := interrupt(t, e, dir)
+
+	other := file
+	other.ID = "someone-else"
+	if _, ok := FindPartialDownload(other, dir); ok {
+		t.Error("a record of another file was offered")
+	}
+	short := file
+	short.Size--
+	if _, ok := FindPartialDownload(short, dir); ok {
+		t.Error("a part file of the wrong size was offered")
+	}
+}
+
+func TestDownloadToFolderFetchesAgainAChunkDamagedOnDisk(t *testing.T) {
+	e := newEnv(t)
+	dir := t.TempDir()
+	file, record := interrupt(t, e, dir)
+
+	partPath := filepath.Join(dir, "big.bin"+partSuffix)
+	raw, err := os.ReadFile(partPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged := record.Done[len(record.Done)/2].Index
+	raw[damaged*e.srv.ChunkSize+5] ^= 0xff
+	if err := os.WriteFile(partPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	finishAndCheck(t, e, file, dir, 10-len(record.Done)+1)
+}
+
+func TestDownloadToFolderStartsOverWithAnUnreadableRecord(t *testing.T) {
+	e := newEnv(t)
+	dir := t.TempDir()
+	file, _ := interrupt(t, e, dir)
+
+	recordPath := filepath.Join(dir, "big.bin"+partSuffix+sidecarSuffix)
+	if err := os.WriteFile(recordPath, []byte(`{"version":2,"done":[{"ind`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := FindPartialDownload(file, dir); ok {
+		t.Error("an unreadable record was offered")
+	}
+	finishAndCheck(t, e, file, dir, 10)
+}
+
+func TestDownloadToFolderStartsOverWithAWrongSizedPartFile(t *testing.T) {
+	e := newEnv(t)
+	dir := t.TempDir()
+	file, _ := interrupt(t, e, dir)
+
+	if err := os.Truncate(filepath.Join(dir, "big.bin"+partSuffix), 100); err != nil {
+		t.Fatal(err)
+	}
+	finishAndCheck(t, e, file, dir, 10)
+}
+
+func TestDownloadToFolderStartsOverWhenThePartFileIsGone(t *testing.T) {
+	e := newEnv(t)
+	dir := t.TempDir()
+	file, _ := interrupt(t, e, dir)
+
+	if err := os.Remove(filepath.Join(dir, "big.bin"+partSuffix)); err != nil {
+		t.Fatal(err)
+	}
+	finishAndCheck(t, e, file, dir, 10)
+}
+
+func TestDownloadToFolderStartsOverWhenTheFileChangedOnTheServer(t *testing.T) {
+	e := newEnv(t)
+	dir := t.TempDir()
+	file, _ := interrupt(t, e, dir)
+
+	// The server's manifest no longer matches the record (here: it states no chunk hashes), so nothing is reused.
+	e.srv.ChangeManifest = func(m *api.Manifest) {
+		for i := range m.Chunks {
+			m.Chunks[i].SHA256 = nil
+		}
+	}
+	finishAndCheck(t, e, file, dir, 10)
 }

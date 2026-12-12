@@ -72,6 +72,21 @@ func main() {
 
 `Download` writes into any `io.WriterAt` if you want to manage the destination yourself.
 
+### Resuming a download
+
+`DownloadToFolder` keeps `<name>.ulnivo-part` and a small `.json` record next to it until the file is complete. If the download stops (error, cancel, crash, app closed), call it again with the same file id and folder: chunks already finished are read back from the part file, checked against the hash recorded when they were written, and skipped; any that no longer match, and all that are missing, are fetched again within the server's limits. If the record is unreadable, the part file has the wrong size or is gone, or the file changed on the server, the download starts over and does not fail. `Progress` counts the finished chunks from the first call. A finished download leaves only the file.
+
+```go
+// For a Resume button: is there something to continue, and how far did it get?
+if p, ok := ulnivo.FindPartialDownload(file, dir); ok {
+	fmt.Printf("%d of %d chunks done (%d of %d bytes)\n", p.ChunksDone, p.ChunksTotal, p.BytesDone, p.BytesTotal)
+}
+// Give up on it and delete the part file and record.
+err := ulnivo.DiscardPartialDownload(file, dir)
+```
+
+Both take the `File` you got from `ListFiles` (or from an earlier `DownloadToFolder`) and read local files only.
+
 ## Folders
 
 Folder names are sealed like file names; the server only sees a keyed name hash, which is how it refuses two folders with the same name in one folder (capitals and accent form do not matter).
