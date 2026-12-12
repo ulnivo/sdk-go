@@ -1354,5 +1354,143 @@
       "nonce": "0910171e252c333a41484f56",
       "wrappedAccountKey": "020910171e252c333a41484f5683b88e547cc32110f72cfc0554cb7f13a0d27fdb59f1cd2e2949e75ac42f90096707ad36761b4dd4db6b16abc92908a6"
     }
+  ],
+  "folderNameHashes": [
+    {
+      "name": "plain ASCII",
+      "driveKey": "151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7ee",
+      "folderName": "72656c6561736573",
+      "indexKey": "f4d5e54abb3c57906072c83867b8243285d1af76df7eb0e87b2525720208586c",
+      "normalized": "72656c6561736573",
+      "hash": "edfa4e6c3b0ed765ca6bbd3af63e2521048e4acad8399ebd196d9ccc97a44870"
+    },
+    {
+      "name": "same name in capitals",
+      "driveKey": "151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7ee",
+      "folderName": "52454c4541534553",
+      "indexKey": "f4d5e54abb3c57906072c83867b8243285d1af76df7eb0e87b2525720208586c",
+      "normalized": "72656c6561736573",
+      "hash": "edfa4e6c3b0ed765ca6bbd3af63e2521048e4acad8399ebd196d9ccc97a44870"
+    },
+    {
+      "name": "same name mixed case",
+      "driveKey": "151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7ee",
+      "folderName": "52656c6561736573",
+      "indexKey": "f4d5e54abb3c57906072c83867b8243285d1af76df7eb0e87b2525720208586c",
+      "normalized": "72656c6561736573",
+      "hash": "edfa4e6c3b0ed765ca6bbd3af63e2521048e4acad8399ebd196d9ccc97a44870"
+    },
+    {
+      "name": "another drive key",
+      "driveKey": "161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3dae1e8ef",
+      "folderName": "72656c6561736573",
+      "indexKey": "e50ffcbb8b6b16cf1cf951e846f7ff34ce35cafbb63c90faffbb96c7af8fb096",
+      "normalized": "72656c6561736573",
+      "hash": "e6332b1c4a4362ea45e2f86e0de4e1df511c9867c9277fc5cbe5740018f70626"
+    },
+    {
+      "name": "composed accent",
+      "driveKey": "151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7ee",
+      "folderName": "436166c3a9",
+      "indexKey": "f4d5e54abb3c57906072c83867b8243285d1af76df7eb0e87b2525720208586c",
+      "normalized": "636166c3a9",
+      "hash": "6d6cf927d4003867510c30255ce378d01aaa58b704b7389faa03a1dc7a02c240"
+    },
+    {
+      "name": "decomposed accent",
+      "driveKey": "151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7ee",
+      "folderName": "43616665cc81",
+      "indexKey": "f4d5e54abb3c57906072c83867b8243285d1af76df7eb0e87b2525720208586c",
+      "normalized": "636166c3a9",
+      "hash": "6d6cf927d4003867510c30255ce378d01aaa58b704b7389faa03a1dc7a02c240"
+    },
+    {
+      "name": "composed accent in capitals",
+      "driveKey": "151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7ee",
+      "folderName": "434146c389",
+      "indexKey": "f4d5e54abb3c57906072c83867b8243285d1af76df7eb0e87b2525720208586c",
+      "normalized": "636166c3a9",
+      "hash": "6d6cf927d4003867510c30255ce378d01aaa58b704b7389faa03a1dc7a02c240"
+    },
+    {
+      "name": "capital sigma at the end of a word",
+      "driveKey": "151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7ee",
+      "folderName": "ce9fce94ce9fcea3",
+      "indexKey": "f4d5e54abb3c57906072c83867b8243285d1af76df7eb0e87b2525720208586c",
+      "normalized": "cebfceb4cebfcf82",
+      "hash": "c2094632cee367af5ad6d6551496ae16ac8b1329041401dc4dc139b260ea95fd"
+    },
+    {
+      "name": "sigma in the middle",
+      "driveKey": "151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7ee",
+      "folderName": "cea3ce9fcea6cea3ce91",
+      "indexKey": "f4d5e54abb3c57906072c83867b8243285d1af76df7eb0e87b2525720208586c",
+      "normalized": "cf83cebfcf86cf83ceb1",
+      "hash": "bd8893bf37ea53ce879a5a62d9fbdb47b508cecc8096e4baf8376ed9ac91602a"
+    },
+    {
+      "name": "turkish dotted capital I",
+      "driveKey": "151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7ee",
+      "folderName": "c4b07374616e62756c",
+      "indexKey": "f4d5e54abb3c57906072c83867b8243285d1af76df7eb0e87b2525720208586c",
+      "normalized": "69cc877374616e62756c",
+      "hash": "2f80fe430e6980fe287a590a8c60abe382a9801c191750176a913d6dcec7e3d5"
+    },
+    {
+      "name": "german capital sharp s",
+      "driveKey": "151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7ee",
+      "folderName": "53545241e1ba9e45",
+      "indexKey": "f4d5e54abb3c57906072c83867b8243285d1af76df7eb0e87b2525720208586c",
+      "normalized": "73747261c39f65",
+      "hash": "5bfe6c417d194483fcf8dfd8167d5dc81efe19ae6701e800d675f9b3e3c86579"
+    },
+    {
+      "name": "korean syllables",
+      "driveKey": "151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7ee",
+      "folderName": "ed959ceab880",
+      "indexKey": "f4d5e54abb3c57906072c83867b8243285d1af76df7eb0e87b2525720208586c",
+      "normalized": "ed959ceab880",
+      "hash": "a3ac8e14f14755ee169acd7ea87bc1726858cb602536dc77ee643c71ab7b3dc3"
+    },
+    {
+      "name": "korean jamo",
+      "driveKey": "151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7ee",
+      "folderName": "e18492e185a1e186abe18480e185b3e186af",
+      "indexKey": "f4d5e54abb3c57906072c83867b8243285d1af76df7eb0e87b2525720208586c",
+      "normalized": "ed959ceab880",
+      "hash": "a3ac8e14f14755ee169acd7ea87bc1726858cb602536dc77ee643c71ab7b3dc3"
+    },
+    {
+      "name": "spaces are kept",
+      "driveKey": "151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7ee",
+      "folderName": "2072656c656173657320",
+      "indexKey": "f4d5e54abb3c57906072c83867b8243285d1af76df7eb0e87b2525720208586c",
+      "normalized": "2072656c656173657320",
+      "hash": "10b63ae6582f85c47cd794564c8d305788b86e182edd3ef12be0a8f1564409b5"
+    },
+    {
+      "name": "inner space",
+      "driveKey": "151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7ee",
+      "folderName": "6d792072656c6561736573",
+      "indexKey": "f4d5e54abb3c57906072c83867b8243285d1af76df7eb0e87b2525720208586c",
+      "normalized": "6d792072656c6561736573",
+      "hash": "488702fd5da80ef68a93c80eb27880863802b3f4cc21faac8a0c0a227f65875e"
+    },
+    {
+      "name": "emoji",
+      "driveKey": "151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7ee",
+      "folderName": "70686f746f7320f09f93b7",
+      "indexKey": "f4d5e54abb3c57906072c83867b8243285d1af76df7eb0e87b2525720208586c",
+      "normalized": "70686f746f7320f09f93b7",
+      "hash": "bb647113f301a33dc01e3cb6f058335da82a4bb3299958c14c92b535bbafc331"
+    },
+    {
+      "name": "long name",
+      "driveKey": "151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7ee",
+      "folderName": "612d766572792d6c6f6e672d666f6c6465722d6e616d652d666f722d7468652d796561722d323032362d776974682d6d616e792d776f7264732d696e2d69742d746f2d706173732d7468652d626c6f636b2d73697a652d6f662d7368613235362d74776963652d6f766572",
+      "indexKey": "f4d5e54abb3c57906072c83867b8243285d1af76df7eb0e87b2525720208586c",
+      "normalized": "612d766572792d6c6f6e672d666f6c6465722d6e616d652d666f722d7468652d796561722d323032362d776974682d6d616e792d776f7264732d696e2d69742d746f2d706173732d7468652d626c6f636b2d73697a652d6f662d7368613235362d74776963652d6f766572",
+      "hash": "eabac6e28824b4e93678540a6350468832b787de1cc7be51fcf15fb4e776fa89"
+    }
   ]
 }

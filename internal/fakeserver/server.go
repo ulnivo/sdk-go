@@ -38,6 +38,10 @@ type Server struct {
 	// HoldReads, when positive, makes chunk reads wait until that many were in flight at once (at most 3 seconds),
 	// so a test can see parallelism without depending on timing.
 	HoldReads int
+	// Scopes are the scopes of the token; the default is read, upload and folder.
+	Scopes []string
+	// BeforeCreateFolder, when set, runs before a folder is created, so a test can make a competing folder.
+	BeforeCreateFolder func()
 
 	t       testing.TB
 	http    *httptest.Server
@@ -45,6 +49,7 @@ type Server struct {
 	mu      sync.Mutex
 	files   map[string]*storedFile
 	uploads map[string]*pendingUpload
+	folders []*storedFolder
 	rules   []*rule
 	log     []string
 
@@ -71,7 +76,7 @@ type pendingUpload struct {
 // New starts a server for one account with a fresh API token and registers its cleanup.
 func New(t testing.TB) *Server {
 	t.Helper()
-	s := &Server{t: t, files: map[string]*storedFile{}, uploads: map[string]*pendingUpload{}, ChunkSize: 16 << 10, UserID: "user-1", chunkWriteLimit: 1}
+	s := &Server{t: t, files: map[string]*storedFile{}, uploads: map[string]*pendingUpload{}, ChunkSize: 16 << 10, UserID: "user-1", chunkWriteLimit: 1, Scopes: []string{"read", "upload", "folder"}}
 	s.TokenID = "018f3b7e-0000-4000-8000-000000000001"
 	s.AccountKey = mustRandom(t, crypto.KeySize)
 	auth, unlock := mustRandom(t, crypto.KeySize), mustRandom(t, crypto.KeySize)
@@ -83,6 +88,8 @@ func New(t testing.TB) *Server {
 	mux.HandleFunc("GET "+apiPrefix+"/limits", s.handleLimits)
 	mux.HandleFunc("GET "+apiPrefix+"/api-token/key-material", s.handleKeyMaterial(unlock))
 	mux.HandleFunc("GET "+apiPrefix+"/drives/{drive}/files", s.handleListFiles)
+	mux.HandleFunc("GET "+apiPrefix+"/drives/{drive}/folders", s.handleListFolders)
+	mux.HandleFunc("POST "+apiPrefix+"/drives/{drive}/folders", s.handleCreateFolder)
 	mux.HandleFunc("GET "+apiPrefix+"/drives/{drive}/files/{file}/manifest", s.handleManifest)
 	mux.HandleFunc("GET "+apiPrefix+"/drives/{drive}/files/{file}/chunks/{index}", s.handleGetChunk)
 	mux.HandleFunc("POST "+apiPrefix+"/drives/{drive}/uploads", s.handleStartUpload)
@@ -215,7 +222,7 @@ func (s *Server) handleKeyMaterial(unlock []byte) http.HandlerFunc {
 		wrapped, err := crypto.WrapKey(key, s.AccountKey, crypto.PurposeAPITokenKey, s.TokenID)
 		must(s.t, err)
 		writeJSON(w, http.StatusOK, api.KeyMaterial{
-			TokenID: s.TokenID, UserID: s.UserID, Kind: "api", Scopes: []string{"read", "upload"}, DriveIDs: []string{},
+			TokenID: s.TokenID, UserID: s.UserID, Kind: "api", Scopes: s.Scopes, DriveIDs: []string{},
 			ExpiresAt: time.Now().Add(time.Hour), WrappedAccountKey: crypto.EncodeBase64URL(wrapped),
 		})
 	}

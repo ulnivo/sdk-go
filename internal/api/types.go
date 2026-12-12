@@ -113,3 +113,36 @@ type UploadedFile struct {
 	ChunkSizeBytes  int64   `json:"chunkSizeBytes"`
 	KeyVersion      int     `json:"keyVersion"`
 }
+
+// FolderSummary is one folder as the server stores it.
+type FolderSummary struct {
+	ID                string    `json:"id"`
+	ParentID          *string   `json:"parentId"`
+	Depth             int       `json:"depth"`
+	WrappedKey        string    `json:"wrappedKey"`
+	EncryptedMetadata string    `json:"encryptedMetadata"`
+	KeyVersion        int       `json:"keyVersion"`
+	CreatedBy         string    `json:"createdBy"`
+	CreatedAt         time.Time `json:"createdAt"`
+}
+
+// FolderList is the answer of GET .../folders.
+type FolderList struct {
+	Items []FolderSummary `json:"items"`
+}
+
+// ListFoldersParams selects folders; zero fields are left out. ParentID may be "root".
+type ListFoldersParams struct {
+	ParentID string
+	NameHash string
+}
+
+// CreateFolder is the body of POST .../folders; ParentID nil means the top level.
+type CreateFolder struct {
+	ID                string  `json:"id"`
+	ParentID          *string `json:"parentId"`
+	WrappedKey        string  `json:"wrappedKey"`
+	EncryptedMetadata string  `json:"encryptedMetadata"`
+	NameHash          string  `json:"nameHash"`
+	KeyVersion        int     `json:"keyVersion"`
+}

@@ -458,7 +458,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-      description: Scope `read`.
+      description: Scope `read`. The list is not paged. Add `parentId` and `nameHash` to check whether a name exists without
+        downloading the list.
       parameters:
       - name: driveOwnerId
         in: path
@@ -466,6 +467,63 @@ paths:
         schema:
           type: string
         description: 'The drive: the user''s own id for the personal drive, or an organization id.'
+      - name: parentId
+        in: query
+        schema:
+          type: string
+        description: A folder id (only the folders directly inside it) or `root` (the top level only). Missing = every folder
+          of the drive. Empty = 400.
+      - name: nameHash
+        in: query
+        schema:
+          type: string
+        description: 'base64url of the 32-byte name hash (spec/WIRE-FORMAT.md section 7.1). Keeps only the folders with that
+          hash: with `parentId` at most one, because a name is unique in its folder. Not 32 bytes or not base64url = 400.'
+    post:
+      summary: Create a folder
+      tags:
+      - sdk
+      security:
+      - apiToken: []
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Folder'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: '409 `folder_exists`: a folder with the same name hash is already in that folder (or `folder_cycle`,
+            `folder_too_deep`, `limit_reached`).'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: driveOwnerId
+        in: path
+        required: true
+        schema:
+          type: string
+        description: 'The drive: the user''s own id for the personal drive, or an organization id.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JsonObject'
+      description: 'Body: `id`, `parentId` (null for the top level), `wrappedKey`, `encryptedMetadata`, `nameHash` (32 bytes,
+        base64url, required) and `keyVersion`. Scope `folder` (a token with it may make folders and do nothing else, and only
+        in its own personal drive: another drive answers 403 `personal_drive_only`). The name hash is made by the client;
+        two folders of one drive in one folder cannot share it.'
   /drives/{driveOwnerId}/tags:
     get:
       summary: List tags
@@ -533,6 +591,7 @@ components:
       - drive_not_allowed
       - file_too_large
       - folder_cycle
+      - folder_exists
       - folder_not_empty
       - folder_too_deep
       - forbidden
@@ -556,6 +615,7 @@ components:
       - missing_api_key
       - missing_token
       - not_found
+      - personal_drive_only
       - range_not_satisfiable
       - rate_limited
       - request_too_large
@@ -606,6 +666,8 @@ components:
 
         | `folder_cycle` | 409 | a folder cannot be moved into itself or into one of its own folders |
 
+        | `folder_exists` | 409 | a folder with this name already exists in this folder |
+
         | `folder_not_empty` | 409 | the folder still holds files or folders |
 
         | `folder_too_deep` | 409 | the folders would be nested deeper than allowed |
@@ -651,6 +713,8 @@ components:
         | `missing_token` | 401 | send the access token as ''Authorization: Bearer <token>'' |
 
         | `not_found` | 404 | not found / no such endpoint |
+
+        | `personal_drive_only` | 403 | a token with the folder scope may only make folders in its own personal drive |
 
         | `range_not_satisfiable` | 416 | the requested byte range is outside the file |
 
@@ -700,6 +764,11 @@ components:
         | `verification_email_failed` | 503 | the verification email could not be sent, try again later |
 
         | `wrong_current_password` | 400 | the current password is wrong |'
+    JsonObject:
+      type: object
+      additionalProperties: true
+      description: The website endpoints are not described field by field here; their shapes are in docs/08-API_DESIGN.md
+        and the server's dto packages. They are not part of the SDK promise.
     Limits:
       type: object
       properties:
@@ -771,6 +840,8 @@ components:
             enum:
             - read
             - upload
+            - folder
+            - manage
         driveIds:
           type: array
           items:
@@ -965,6 +1036,11 @@ components:
           type: string
         encryptedMetadata:
           type: string
+        nameHash:
+          type: string
+          description: 'base64url of the 32-byte keyed hash of the normalized name (spec/WIRE-FORMAT.md section 7.1). Two
+            folders of one drive in one folder never have the same hash: a client that can compute it finds a folder by name
+            without opening every name.'
         keyVersion:
           type: integer
         createdBy:
@@ -1011,7 +1087,7 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     Forbidden:
-      description: '403: `insufficient_scope`, `drive_not_allowed` or `forbidden`.'
+      description: '403: `insufficient_scope`, `drive_not_allowed`, `personal_drive_only` or `forbidden`.'
       content:
         application/json:
           schema:

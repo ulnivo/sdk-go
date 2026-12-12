@@ -12,7 +12,7 @@ All cryptography runs on your device; the server only sees sealed bytes. The SDK
 go get github.com/ulnivo/sdk-go
 ```
 
-Requires Go 1.24 or newer. No third-party dependencies.
+Requires Go 1.24 or newer. The only dependency is `golang.org/x/text` (Unicode normalization for folder name hashes).
 
 ## Usage
 
@@ -71,6 +71,27 @@ func main() {
 ```
 
 `Download` writes into any `io.WriterAt` if you want to manage the destination yourself.
+
+## Folders
+
+Folder names are sealed like file names; the server only sees a keyed name hash, which is how it refuses two folders with the same name in one folder (capitals and accent form do not matter).
+
+```go
+// Find "releases/desktop", making what is missing. Needs the read and folder scopes.
+path, err := eng.ResolveFolder(ctx, []string{"releases", "desktop"}, ulnivo.FolderPathOptions{Create: true})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println("folder id:", path.ID, "made:", path.Created)
+
+eng.Upload(ctx, f, size, ulnivo.UploadOptions{Name: "app.zip", FolderID: path.ID})
+```
+
+- `FindFolder(ctx, parentID, name)` looks a folder up by name with the hash only (read scope); `parentID` is empty or `ulnivo.RootFolder` for the top level.
+- `CreateFolder(ctx, parentID, name)` makes one (folder scope) and returns `ErrFolderExists` when the name is taken.
+- `ListFolders(ctx, ulnivo.ListFoldersOptions{ParentID: ...})` lists folders with decrypted names (read scope).
+- `ResolveFolder` with `Create` treats a folder made by someone else in the meantime as the one to use.
+- A token without a needed scope gives `ErrMissingScope`, and a token cannot make folders in an organization drive (`ErrPersonalDriveOnly`). A folder name cannot be empty; names are used as given, so trim what a person types.
 
 ## Behavior
 

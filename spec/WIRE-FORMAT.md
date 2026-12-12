@@ -180,9 +180,29 @@ The version byte (3) is separate from the wrapped-key version byte (2): the two 
 
 JSON rules:
 
-- **Writers** write the fields in the order shown, with no spaces, no HTML escaping, and escape quotes, backslashes and control characters as JSON requires. Go's JSON writer escapes U+2028 and U+2029 while browsers write them raw, so byte-identical output is not guaranteed for those two characters (readers parse, so both are fine); the vectors avoid them. Names are stored as given: **no Unicode normalization of names**.
+- **Writers** write the fields in the order shown, with no spaces, no HTML escaping, and escape quotes, backslashes and control characters as JSON requires. Go's JSON writer escapes U+2028 and U+2029 while browsers write them raw, so byte-identical output is not guaranteed for those two characters (readers parse, so both are fine); the vectors avoid them. Names are stored as given: **no Unicode normalization of the stored names** (the folder name hash of section 7.1 normalizes its own copy).
 - **Readers must parse the JSON, not compare bytes**: field order, spacing and escaping of valid JSON do not matter, and unknown extra fields are ignored. After decrypting, the text must be valid UTF-8 JSON, an object, with the fields above: `name`, `contentType` and `color` are texts; `plaintextSize` and `chunkCount` are whole numbers from 0 to 2^53 − 1. Anything else: refuse.
 - Sizes are JSON numbers; 2^53 − 1 is the largest accepted exactly.
+
+### 7.1 Folder name hash
+
+The server cannot read a folder name, yet two folders with the same name in one folder must be refused. The client therefore sends, with every new name, a **name hash**, and the server refuses two folders of one drive in one folder (or both at the top level) with the same hash. Files and tags have no name hash: their names may repeat.
+
+```
+indexKey   = HKDF-SHA256(ikm = driveKey, salt = empty, info = "ulnivo/folder-name-index/v1", length = 32)
+normalized = NFC( lowercase( NFC(name) ) )                                  # as UTF-8 bytes
+nameHash   = HMAC-SHA256(key = indexKey, message = normalized)              # 32 bytes, sent as base64url
+```
+
+- `driveKey` is the drive key of section 2 **of the folder's `keyVersion`**: the account key for the personal drive, the organization key of that version for an organization drive. The hash key therefore changes when an organization key is rotated, and the client sends a new hash for every folder together with its re-wrapped key (section 11, rotation).
+- `lowercase` is the Unicode default full lowercase mapping, independent of language and locale (JavaScript `String.prototype.toLowerCase()`, Go `cases.Lower(language.Und)`), including the final sigma rule (`ΟΔΟΣ` becomes `οδος`) and `İ` becoming `i` plus U+0307. Case folding beyond that is **not** applied, so `ß` and `ẞ` differ in what they become (`ß` stays, `ẞ` becomes `ß`), and `STRASSE` and `Straße` are different names.
+- The name is **not trimmed**: `releases` and ` releases ` are different names. Clients should trim what a person types before sealing it, as the web client does.
+- The sealed name keeps the text as the person typed it (section 7): normalization only feeds the hash.
+- An empty name or a name that is not valid UTF-8 is refused before hashing.
+- **Finding a folder by name:** `GET /drives/{driveOwnerId}/folders?parentId=<folder id or root>&nameHash=<hash>` returns the folders with that hash (zero or one), so a client does not need the whole list.
+- What the server learns: it cannot reverse a hash, but it sees which folders of a drive have equal names (in different folders too, because the folder is not part of the message), and it can test a guess only with the key, which it does not have.
+
+The `folderNameHashes` vectors give the drive key, the name (hex of its UTF-8 bytes, so an editor cannot change how an accent is composed), the index key, the normalized bytes and the hash, for composed and decomposed accents, capitals, the final sigma, `İ`, `ẞ`, Korean text, names with spaces and a long name.
 
 ## 8. Account key material
 
@@ -240,7 +260,7 @@ identifier  = base64url(recipientPublicKey)                                # 87 
 
 ### Key versions and rotation
 
-Every organization file, folder and tag carries a `keyVersion`: its keys are wrapped by that version of the organization key, and the client opens the sealed copy of that same version. When a member is removed, a new version is made and sealed to the remaining members; items are re-wrapped from version N to N + 1 (their own keys do not change). A reader always uses the item's `keyVersion`, never "the newest".
+Every organization file, folder and tag carries a `keyVersion`: its keys are wrapped by that version of the organization key, and the client opens the sealed copy of that same version. When a member is removed, a new version is made and sealed to the remaining members; items are re-wrapped from version N to N + 1 (their own keys do not change). A reader always uses the item's `keyVersion`, never "the newest". A folder's name hash (section 7.1) is made with the drive key of its `keyVersion`, so re-wrapping a folder key also needs the folder's new name hash, which the client makes after opening the sealed name.
 
 ## 12. Errors a client distinguishes
 
@@ -269,6 +289,7 @@ One JSON file for all languages. Bytes are lowercase hex; texts are UTF-8; **pas
 | `chunks`, `chunkRefusals` | sealing and opening chunks; refusals: other index, file id, key, nonce prefix, a changed bit, truncation, extension |
 | `wrappedKeys`, `wrappedKeyRefusals` | wrapping for every purpose; refusals: other purpose, identifier, key, wrong version byte, changed bits, truncation |
 | `fileMetadata`, `folderMetadata`, `tagMetadata`, `metadataRefusals` | exact sealed bytes (with the JSON text), opening; refusals as above, including opening a file's metadata as a folder's |
+| `folderNameHashes` | the name hash of section 7.1: index key, normalized bytes and hash for names that must give one hash (case, accent composition) or different ones |
 | `keyDerivations` | Argon2id + HKDF with exact `authSecret` and `wrappingKey` (the wrapping key is shown through a wrapped probe key), for several parallelism values, a 64-byte salt and the real default settings |
 | `passwordNormalization` | groups of passwords that look alike (composed and decomposed accents, full-width letters, the fi ligature, Angstrom, Korean jamo) that must give the same normalized bytes and the same `authSecret`; plus passwords that must give a different one |
 | `rejectedPasswords` | empty text and invalid UTF-8 bytes that must be refused |

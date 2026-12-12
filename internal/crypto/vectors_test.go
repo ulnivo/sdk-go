@@ -50,6 +50,9 @@ func loadVectors(t *testing.T) (v struct {
 		Encodings []struct{ Bytes, Text string }
 		Rejected  []struct{ Name, Text string }
 	} `json:"base64Url"`
+	FolderNameHashes []struct {
+		Name, DriveKey, FolderName, IndexKey, Normalized, Hash string
+	}
 	APITokens []struct {
 		Name, TokenID, UnlockPart, AuthenticatedText, TokenText, TokenHash, WrappingKey, AccountKey, WrappedAccountKey string
 	} `json:"apiTokens"`
