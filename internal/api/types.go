@@ -7,6 +7,8 @@ type Limits struct {
 	APIState                        string `json:"apiState"`
 	MaxChunksInFlight               int    `json:"maxChunksInFlight"`
 	MaxChunksInFlightPerFile        int    `json:"maxChunksInFlightPerFile"`
+	MaxChunkUploadsInFlight         int    `json:"maxChunkUploadsInFlight"`
+	MaxChunkUploadsInFlightPerFile  int    `json:"maxChunkUploadsInFlightPerFile"`
 	BytesPerSecond                  *int64 `json:"bytesPerSecond"`
 	RemainingDownloadBytesToday     *int64 `json:"remainingDownloadBytesToday"`
 	RemainingDownloadBytesThisMonth *int64 `json:"remainingDownloadBytesThisMonth"`

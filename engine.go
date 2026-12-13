@@ -106,9 +106,12 @@ func (e *Engine) Close() {
 
 // Limits is what the server currently allows this token. Nil numbers mean "no limit stated".
 type Limits struct {
-	State                           string
-	MaxChunksInFlight               int
-	MaxChunksInFlightPerFile        int
+	State                    string
+	MaxChunksInFlight        int
+	MaxChunksInFlightPerFile int
+	// MaxChunkUploadsInFlight and ...PerFile are the upload limits; 0 means the server did not say (an older server).
+	MaxChunkUploadsInFlight         int
+	MaxChunkUploadsInFlightPerFile  int
 	BytesPerSecond                  *int64
 	RemainingDownloadBytesToday     *int64
 	RemainingDownloadBytesThisMonth *int64
@@ -126,6 +129,7 @@ func (e *Engine) Limits(ctx context.Context) (Limits, error) {
 	}
 	out := Limits{
 		State: l.APIState, MaxChunksInFlight: l.MaxChunksInFlight, MaxChunksInFlightPerFile: l.MaxChunksInFlightPerFile,
+		MaxChunkUploadsInFlight: l.MaxChunkUploadsInFlight, MaxChunkUploadsInFlightPerFile: l.MaxChunkUploadsInFlightPerFile,
 		BytesPerSecond: l.BytesPerSecond, RemainingDownloadBytesToday: l.RemainingDownloadBytesToday,
 		RemainingDownloadBytesThisMonth: l.RemainingDownloadBytesThisMonth, RemainingUploadBytesToday: l.RemainingUploadBytesToday,
 		MaxFileSizeBytes: l.MaxFileSizeBytes, ChunkSizeBytes: l.ChunkSizeBytes,

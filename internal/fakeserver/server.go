@@ -53,11 +53,16 @@ type Server struct {
 	rules   []*rule
 	log     []string
 
-	nextID          atomic.Int64
-	chunkReadsNow   atomic.Int32
-	MaxReadsSeen    atomic.Int32
-	chunkWritesNow  atomic.Int32
-	chunkWriteLimit int32
+	nextID         atomic.Int64
+	chunkReadsNow  atomic.Int32
+	MaxReadsSeen   atomic.Int32
+	chunkWritesNow atomic.Int32
+	// MaxWritesSeen is the most chunk uploads that were in flight together.
+	MaxWritesSeen atomic.Int32
+	// ChunkWriteLimit is the upload gate: more chunk uploads at once get a 429. It defaults to 2, like the real server.
+	ChunkWriteLimit int32
+	// HoldWrites, when positive, makes chunk uploads wait until that many were in flight at once (at most 3 seconds).
+	HoldWrites int
 }
 
 type storedFile struct {
@@ -76,13 +81,13 @@ type pendingUpload struct {
 // New starts a server for one account with a fresh API token and registers its cleanup.
 func New(t testing.TB) *Server {
 	t.Helper()
-	s := &Server{t: t, files: map[string]*storedFile{}, uploads: map[string]*pendingUpload{}, ChunkSize: 16 << 10, UserID: "user-1", chunkWriteLimit: 1, Scopes: []string{"read", "upload", "folder"}}
+	s := &Server{t: t, files: map[string]*storedFile{}, uploads: map[string]*pendingUpload{}, ChunkSize: 16 << 10, UserID: "user-1", ChunkWriteLimit: 2, Scopes: []string{"read", "upload", "folder"}}
 	s.TokenID = "018f3b7e-0000-4000-8000-000000000001"
 	s.AccountKey = mustRandom(t, crypto.KeySize)
 	auth, unlock := mustRandom(t, crypto.KeySize), mustRandom(t, crypto.KeySize)
 	s.bearer = "ulnivo_pat_" + crypto.EncodeBase64URL(auth)
 	s.TokenText = s.bearer + "." + crypto.EncodeBase64URL(unlock)
-	s.Limits = api.Limits{APIState: "ok", MaxChunksInFlight: 4, MaxChunksInFlightPerFile: 4, MaxFileSizeBytes: 2 << 30}
+	s.Limits = api.Limits{APIState: "ok", MaxChunksInFlight: 4, MaxChunksInFlightPerFile: 4, MaxChunkUploadsInFlight: 2, MaxChunkUploadsInFlightPerFile: 2, MaxFileSizeBytes: 2 << 30}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+apiPrefix+"/limits", s.handleLimits)
@@ -330,12 +335,15 @@ func (s *Server) handleUploadStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePutChunk(w http.ResponseWriter, r *http.Request) {
-	if s.chunkWritesNow.Add(1) > s.chunkWriteLimit {
-		s.chunkWritesNow.Add(-1)
-		writeError(w, http.StatusTooManyRequests, "rate_limited", "one chunk at a time per token", 1)
+	now := s.chunkWritesNow.Add(1)
+	defer s.chunkWritesNow.Add(-1)
+	for seen := s.MaxWritesSeen.Load(); now > seen && !s.MaxWritesSeen.CompareAndSwap(seen, now); seen = s.MaxWritesSeen.Load() {
+	}
+	s.holdWrites(r)
+	if now > s.ChunkWriteLimit {
+		writeError(w, http.StatusTooManyRequests, "rate_limited", "too many chunk uploads at once", 1)
 		return
 	}
-	defer s.chunkWritesNow.Add(-1)
 	index, err := strconv.Atoi(r.PathValue("index"))
 	if err != nil || r.ContentLength < crypto.SealedOverhead || r.ContentLength > int64(s.ChunkSize+crypto.SealedOverhead) {
 		writeError(w, http.StatusBadRequest, "invalid_input", "bad index or Content-Length", 0)
@@ -417,6 +425,18 @@ func cipherSize(f *storedFile) int64 {
 		n += int64(len(c))
 	}
 	return n
+}
+
+// holdWrites waits until HoldWrites chunk uploads were in flight together.
+func (s *Server) holdWrites(r *http.Request) {
+	deadline := time.Now().Add(3 * time.Second)
+	for s.HoldWrites > 0 && int(s.MaxWritesSeen.Load()) < s.HoldWrites && time.Now().Before(deadline) {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(time.Millisecond):
+		}
+	}
 }
 
 // holdReads waits until HoldReads chunk reads were in flight together.

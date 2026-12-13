@@ -6,7 +6,7 @@ import (
 )
 
 // throttle limits how many chunk downloads run at once. It halves on busy answers and recovers one step
-// at a time after enough successes, never above its ceiling.
+// at a time after as many successes as the current limit, never above its ceiling.
 type throttle struct {
 	mu        sync.Mutex
 	ceiling   int
@@ -17,6 +17,20 @@ type throttle struct {
 }
 
 func newThrottle() *throttle { return &throttle{changed: make(chan struct{})} }
+
+// begin starts a transfer: it sets the most chunks in flight and, when nothing is in flight, forgets an earlier
+// back-off so a busy answer from a past transfer does not slow this one.
+func (t *throttle) begin(ceiling int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.ceiling = ceiling
+	if t.inFlight == 0 {
+		t.limit, t.successes = ceiling, 0
+	} else {
+		t.limit = min(max(t.limit, 1), ceiling)
+	}
+	t.broadcast()
+}
 
 // setCeiling sets the most chunks in flight; the first call also sets the starting limit.
 func (t *throttle) setCeiling(ceiling int) {
@@ -56,7 +70,7 @@ func (t *throttle) release(ok bool) {
 	t.inFlight--
 	if ok {
 		t.successes++
-		if t.limit < t.ceiling && t.successes >= 2*t.limit {
+		if t.limit < t.ceiling && t.successes >= t.limit {
 			t.limit++
 			t.successes = 0
 		}

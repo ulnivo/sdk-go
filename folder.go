@@ -28,6 +28,8 @@ const (
 type FolderDownloadOptions struct {
 	// Progress is called after each chunk; a resumed download starts with the finished chunks counted.
 	Progress func(Progress)
+	// ChunkProgress is optional. It is called while chunks are arriving, with how much of each has come in.
+	ChunkProgress func(ChunkProgress)
 }
 
 // sidecar is the resume record next to the part file. It holds no key. Each finished chunk is listed with the
@@ -132,7 +134,7 @@ func (e *Engine) DownloadToFolder(ctx context.Context, fileID, dir string, opts 
 	}
 	cp := &checkpoint{part: part, path: recordPath, state: state, done: resumed, written: map[int]string{}}
 
-	runErr := e.runDownload(ctx, plan, cp, DownloadOptions{Progress: opts.Progress, SkipChunk: cp.has, ChunkDone: cp.finished})
+	runErr := e.runDownload(ctx, plan, cp, DownloadOptions{Progress: opts.Progress, SkipChunk: cp.has, ChunkDone: cp.finished, ChunkProgress: opts.ChunkProgress})
 	if flushErr := cp.flush(); runErr == nil {
 		runErr = flushErr
 	}

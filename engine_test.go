@@ -387,3 +387,129 @@ func TestUploadRefusals(t *testing.T) {
 		t.Errorf("%d files exist after failed uploads", n)
 	}
 }
+
+func TestUploadSendsChunksInParallel(t *testing.T) {
+	e := newEnv(t)
+	e.srv.HoldWrites = 2 // a chunk upload waits until a second one is on the wire
+	data := randomData(e.srv.ChunkSize*6 + 17)
+	var last Progress
+	var mu sync.Mutex
+	finished := map[int]bool{}
+	file, err := e.eng.Upload(context.Background(), bytes.NewReader(data), int64(len(data)), UploadOptions{
+		Name:     "big.bin",
+		Progress: func(p Progress) { last = p },
+		ChunkProgress: func(c ChunkProgress) {
+			if c.Done {
+				mu.Lock()
+				finished[c.Index] = true
+				mu.Unlock()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen := e.srv.MaxWritesSeen.Load(); seen != 2 {
+		t.Errorf("chunk uploads in flight peaked at %d, want 2 (the limits)", seen)
+	}
+	if last.ChunksDone != 7 || last.BytesDone != int64(len(data)) || len(finished) != 7 {
+		t.Errorf("progress %+v, %d finished reports", last, len(finished))
+	}
+	var dst memFile
+	if _, err := e.eng.Download(context.Background(), file.ID, &dst, DownloadOptions{}); err != nil || !bytes.Equal(dst.data, data) {
+		t.Fatalf("uploaded file does not come back intact: %v", err)
+	}
+}
+
+func TestUploadBacksOffWhenTheGateIsTighterThanTheLimits(t *testing.T) {
+	e := newEnv(t)
+	e.srv.ChunkWriteLimit = 1 // limits say 4, the upload gate only lets 1 through
+	data := randomData(e.srv.ChunkSize*8 + 3)
+	if _, err := e.eng.Upload(context.Background(), bytes.NewReader(data), int64(len(data)), UploadOptions{Name: "x.bin"}); err != nil {
+		t.Fatalf("a busy gate must slow the upload down, not fail it: %v", err)
+	}
+}
+
+func TestEachTransferStartsAtTheCeilingAgain(t *testing.T) {
+	th := newThrottle()
+	th.begin(4)
+	th.shrink()
+	th.shrink()
+	if th.current() != 1 {
+		t.Fatalf("limit %d", th.current())
+	}
+	th.begin(4)
+	if th.current() != 4 {
+		t.Errorf("a new transfer starts at %d, want 4", th.current())
+	}
+	// With a chunk still in flight (another transfer), the back-off stays.
+	if err := th.acquire(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	th.shrink()
+	th.begin(4)
+	if th.current() != 2 {
+		t.Errorf("limit %d, want the back-off kept while chunks are in flight", th.current())
+	}
+}
+
+func TestThrottleRecoversAfterAsManySuccessesAsItsLimit(t *testing.T) {
+	th := newThrottle()
+	th.begin(4)
+	th.shrink()
+	th.shrink() // limit 1
+	for want := 2; want <= 4; want++ {
+		for i := 0; i < want-1; i++ {
+			th.acquire(context.Background())
+			th.release(true)
+		}
+		if th.current() != want {
+			t.Fatalf("limit %d, want %d", th.current(), want)
+		}
+	}
+}
+
+func uploadPeak(t *testing.T, e *env, chunks int) int32 {
+	t.Helper()
+	e.srv.ChunkWriteLimit = 8 // the gate itself is not what is tested here
+	data := randomData(e.srv.ChunkSize*chunks - 5)
+	if _, err := e.eng.Upload(context.Background(), bytes.NewReader(data), int64(len(data)), UploadOptions{Name: "p.bin"}); err != nil {
+		t.Fatal(err)
+	}
+	return e.srv.MaxWritesSeen.Load()
+}
+
+func TestUploadFallsBackToOneChunkWhenTheServerStatesNoUploadLimits(t *testing.T) {
+	e := newEnv(t)
+	e.srv.Limits.MaxChunkUploadsInFlight, e.srv.Limits.MaxChunkUploadsInFlightPerFile = 0, 0
+	e.srv.Limits.MaxChunksInFlight, e.srv.Limits.MaxChunksInFlightPerFile = 4, 4 // download limits must not be used
+	if seen := uploadPeak(t, e, 8); seen != 1 {
+		t.Errorf("uploads in flight peaked at %d, want 1 for an older server", seen)
+	}
+}
+
+func TestUploadUsesTheUploadLimitsNotTheDownloadOnes(t *testing.T) {
+	e := newEnv(t)
+	e.srv.HoldWrites = 3
+	e.srv.Limits.MaxChunksInFlight, e.srv.Limits.MaxChunksInFlightPerFile = 1, 1
+	e.srv.Limits.MaxChunkUploadsInFlight, e.srv.Limits.MaxChunkUploadsInFlightPerFile = 3, 3
+	if seen := uploadPeak(t, e, 8); seen != 3 {
+		t.Errorf("uploads in flight peaked at %d, want 3", seen)
+	}
+}
+
+func TestUploadWorkersFollowThePerFileUploadLimit(t *testing.T) {
+	e := newEnv(t)
+	e.srv.Limits.MaxChunkUploadsInFlight, e.srv.Limits.MaxChunkUploadsInFlightPerFile = 4, 2
+	if seen := uploadPeak(t, e, 8); seen > 2 {
+		t.Errorf("uploads in flight peaked at %d, want at most 2", seen)
+	}
+}
+
+func TestUploadWorkersAreCappedByTheApp(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.MaxParallelChunks = 2 })
+	e.srv.Limits.MaxChunkUploadsInFlight, e.srv.Limits.MaxChunkUploadsInFlightPerFile = 6, 6
+	if seen := uploadPeak(t, e, 8); seen > 2 {
+		t.Errorf("uploads in flight peaked at %d, want at most 2", seen)
+	}
+}

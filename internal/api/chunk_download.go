@@ -16,6 +16,12 @@ var ErrChunkSize = errors.New("ulnivo: server sent a chunk of another size than 
 // GetChunk downloads the sealed chunk into dst[:size]. After a broken connection it asks only for the bytes
 // still missing (Range) and starts over if the server answers the whole chunk.
 func (c *Client) GetChunk(ctx context.Context, drive, fileID string, index int, dst []byte, size int) error {
+	return c.GetChunkProgress(ctx, drive, fileID, index, dst, size, nil)
+}
+
+// GetChunkProgress is GetChunk that also calls onGot with the bytes of the chunk received so far (across
+// attempts, since a broken connection continues with a Range request). onGot may be nil.
+func (c *Client) GetChunkProgress(ctx context.Context, drive, fileID string, index int, dst []byte, size int, onGot func(got int64)) error {
 	if size < 0 || len(dst) < size {
 		return fmt.Errorf("ulnivo: buffer of %d bytes cannot hold a chunk of %d", len(dst), size)
 	}
@@ -43,7 +49,11 @@ func (c *Client) GetChunk(ctx context.Context, drive, fileID string, index int, 
 		if got == 0 {
 			etag = resp.Header.Get("ETag")
 		}
-		n, err := io.ReadFull(resp.Body, dst[got:size])
+		n, err := readFullProgress(resp.Body, dst[got:size], func(read int) {
+			if onGot != nil {
+				onGot(int64(got + read))
+			}
+		})
 		got += n
 		if err != nil {
 			return &transportError{err}
@@ -78,4 +88,24 @@ func contentRangeStart(header string) (int, error) {
 	}
 	first, _, _ := strings.Cut(rest, "-")
 	return strconv.Atoi(first)
+}
+
+// readStep is how many bytes are read at a time, so progress can be told while a chunk arrives.
+const readStep = 32 << 10
+
+// readFullProgress is io.ReadFull that calls after(readSoFar) after each read.
+func readFullProgress(r io.Reader, dst []byte, after func(read int)) (int, error) {
+	read := 0
+	for read < len(dst) {
+		end := min(read+readStep, len(dst))
+		n, err := io.ReadFull(r, dst[read:end])
+		read += n
+		if n > 0 {
+			after(read)
+		}
+		if err != nil {
+			return read, err
+		}
+	}
+	return read, nil
 }

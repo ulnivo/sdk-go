@@ -33,6 +33,9 @@ type DownloadOptions struct {
 	SkipChunk func(index int) bool
 	// ChunkDone is called after a chunk has been written to dst; calls never overlap.
 	ChunkDone func(index int)
+	// ChunkProgress is optional. It is called while chunks are arriving, with how much of each has come in.
+	// Calls never overlap, even with several chunks in flight.
+	ChunkProgress func(ChunkProgress)
 }
 
 // downloadPlan is a checked manifest with the keys to open it.
@@ -124,18 +127,20 @@ func (e *Engine) runDownload(ctx context.Context, plan *downloadPlan, dst io.Wri
 			return fmt.Errorf("sizing the destination: %w", err)
 		}
 	}
-	e.throttle.setCeiling(e.parallelism(limits))
+	e.throttle.begin(e.parallelism(limits))
 
 	progress := &progressTracker{total: Progress{BytesTotal: plan.file.Size, ChunksTotal: plan.manifest.ChunkCount}, report: opts.Progress}
+	live := newLiveReporter(opts.ChunkProgress)
 	var pending []int
 	for i := 0; i < plan.manifest.ChunkCount; i++ {
 		if opts.SkipChunk != nil && opts.SkipChunk(i) {
+			live.finished(i, plan.plaintextLen(i))
 			progress.add(plan.plaintextLen(i), nil)
 			continue
 		}
 		pending = append(pending, i)
 	}
-	return e.fetchChunks(ctx, plan, dst, pending, progress, opts.ChunkDone)
+	return e.fetchChunks(ctx, plan, dst, pending, progress, opts.ChunkDone, live)
 }
 
 // parallelism is the most chunks in flight: the configured cap within the server's limits.
@@ -150,8 +155,24 @@ func (e *Engine) parallelism(l Limits) int {
 	return max(n, 1)
 }
 
+// uploadParallelism is the most chunks sent at once: the configured cap within the server's upload limits.
+// A server that states no upload limits is an older one, so the upload stays at one chunk at a time.
+func (e *Engine) uploadParallelism(l Limits) int {
+	if l.MaxChunkUploadsInFlight <= 0 && l.MaxChunkUploadsInFlightPerFile <= 0 {
+		return 1
+	}
+	n := e.maxParallel
+	if l.MaxChunkUploadsInFlight > 0 {
+		n = min(n, l.MaxChunkUploadsInFlight)
+	}
+	if l.MaxChunkUploadsInFlightPerFile > 0 {
+		n = min(n, l.MaxChunkUploadsInFlightPerFile)
+	}
+	return max(n, 1)
+}
+
 // fetchChunks downloads the chunks in ascending order with a fixed number of workers, each with one buffer.
-func (e *Engine) fetchChunks(ctx context.Context, plan *downloadPlan, dst io.WriterAt, indexes []int, progress *progressTracker, done func(int)) error {
+func (e *Engine) fetchChunks(ctx context.Context, plan *downloadPlan, dst io.WriterAt, indexes []int, progress *progressTracker, done func(int), live *liveReporter) error {
 	workers := min(e.throttle.ceilingValue(), len(indexes))
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -176,10 +197,11 @@ func (e *Engine) fetchChunks(ctx context.Context, plan *downloadPlan, dst io.Wri
 			defer wg.Done()
 			buf := make([]byte, bufSize)
 			for index := range queue {
-				if err := e.fetchChunk(ctx, plan, dst, index, buf); err != nil {
+				if err := e.fetchChunk(ctx, plan, dst, index, buf, live); err != nil {
 					cancel(err)
 					return
 				}
+				live.finished(index, plan.plaintextLen(index)) // before the total moves, so a listener never counts the chunk twice
 				progress.add(plan.plaintextLen(index), func() {
 					if done != nil {
 						done(index)
@@ -193,7 +215,7 @@ func (e *Engine) fetchChunks(ctx context.Context, plan *downloadPlan, dst io.Wri
 }
 
 // fetchChunk downloads, verifies, decrypts and writes one chunk; a damaged copy is fetched again.
-func (e *Engine) fetchChunk(ctx context.Context, plan *downloadPlan, dst io.WriterAt, index int, buf []byte) error {
+func (e *Engine) fetchChunk(ctx context.Context, plan *downloadPlan, dst io.WriterAt, index int, buf []byte, live *liveReporter) error {
 	info := plan.manifest.Chunks[index]
 	size := int(info.SealedSizeBytes)
 	var damage error
@@ -201,7 +223,7 @@ func (e *Engine) fetchChunk(ctx context.Context, plan *downloadPlan, dst io.Writ
 		if err := e.throttle.acquire(ctx); err != nil {
 			return err
 		}
-		err := e.client.GetChunk(ctx, e.driveID, plan.file.ID, index, buf, size)
+		err := e.client.GetChunkProgress(ctx, e.driveID, plan.file.ID, index, buf, size, live.forChunk(index, int64(size), plan.plaintextLen(index)))
 		e.throttle.release(err == nil)
 		if err != nil {
 			return fmt.Errorf("chunk %d: %w", index, err)

@@ -14,7 +14,7 @@ info:
     **Credentials.** API token: `Authorization: Bearer ulnivo_pat_<authPart>` (never send the unlock part after the dot).
 
 
-    **Limits.** Read `GET /limits` first. Chunk uploads: one chunk at a time per token, and a server-wide gate; busy answers
+    **Limits.** Read `GET /limits` first. Chunk uploads: at most `maxChunkUploadsInFlight` chunks at a time per token (`maxChunkUploadsInFlightPerFile` of one file), and a server-wide gate; busy answers
     carry `Retry-After`. Errors: see `Error` and `ErrorCode`.
 
 
@@ -49,6 +49,54 @@ paths:
           $ref: '#/components/responses/Unauthorized'
       description: Any scope. Keeps answering while the API is paused or switched off, with `apiState` and `retryAfterSeconds`
         saying so.
+  /error-reports:
+    post:
+      summary: Report a failed transfer
+      tags:
+      - sdk
+      security:
+      - apiToken: []
+      responses:
+        '201':
+          description: Received
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorReportReceived'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          description: '413 `request_too_large`: the body is over 16 KiB.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: '429 `too_many_error_reports`: this account sent 20 reports in the last hour; wait for Retry-After
+            seconds.'
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+              description: Seconds to wait.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      description: 'Lets an app tell the Ulnivo team that an upload or a download failed. Any scope, and it keeps working while
+        the API is paused or switched off. The report belongs to the account of the credential. **Send nothing that names or
+        opens a file**: no file name, no path, no key, no token. Files are end-to-end encrypted, so a report is only which
+        program failed at what and how far it got. Fields that are not listed are refused, every short field has a strict
+        shape, and the server also replaces anything in `errorMessage` that looks like a path, a token or an email address
+        and keeps the first 500 characters. One account may send 20 reports an hour.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ErrorReportRequest'
   /api-token/key-material:
     get:
       summary: The token's own description and key material
@@ -215,8 +263,8 @@ paths:
             schema:
               type: string
               format: binary
-        description: 'The sealed chunk. Content-Length is required. A failed chunk leaves nothing behind: send it again. One
-          chunk at a time per token.'
+        description: 'The sealed chunk. Content-Length is required. A failed chunk leaves nothing behind: send it again. A token
+          may send `maxChunkUploadsInFlight` chunks at once (from `GET /limits`); one more is 429.'
   /drives/{driveOwnerId}/uploads/{fileId}/complete:
     post:
       summary: Finish an upload
@@ -626,6 +674,7 @@ components:
       - too_many_api_tokens
       - too_many_downloads_from_address
       - too_many_downloads_of_file
+      - too_many_error_reports
       - too_many_login_attempts
       - too_many_registrations
       - too_many_verification_requests
@@ -740,6 +789,8 @@ components:
         | `too_many_downloads_of_file` | 429 | this file is being downloaded by too many people right now, try again shortly
         |
 
+        | `too_many_error_reports` | 429 | this account has sent too many problem reports for now, try again later |
+
         | `too_many_login_attempts` | 429 | too many sign-in attempts, wait a while and try again |
 
         | `too_many_registrations` | 429 | too many accounts were made from this address lately, wait a while and try again
@@ -769,6 +820,80 @@ components:
       additionalProperties: true
       description: The website endpoints are not described field by field here; their shapes are in docs/08-API_DESIGN.md
         and the server's dto packages. They are not part of the SDK promise.
+    ErrorReportRequest:
+      type: object
+      description: A problem report. No other field is accepted. Nothing in it may name or open a file.
+      required:
+      - appKind
+      - appName
+      - appVersion
+      - os
+      - operation
+      - errorCode
+      - errorMessage
+      properties:
+        appKind:
+          type: string
+          enum:
+          - desktop
+          - cli
+          - sdk
+          - web
+          - other
+        appName:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$'
+          description: The program, for example `Ulnivo Desktop`.
+        appVersion:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$'
+        sdkVersion:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$'
+          description: The version of the SDK or engine under the program. Leave it out when there is none.
+        os:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9 ._/+()-]{0,63}$'
+          description: The system and architecture, for example `windows/amd64`.
+        operation:
+          type: string
+          enum:
+          - upload
+          - download
+        errorCode:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$'
+          description: The program's own short code, or the `code` of the API error it got.
+        errorMessage:
+          type: string
+          maxLength: 2000
+          description: What went wrong, without file names or paths. Paths, tokens and email addresses are replaced and the
+            first 500 characters are kept.
+        driveId:
+          type: string
+          format: uuid
+          description: The drive the program was working in. Not checked against the account's drives.
+        fileSizeBytes:
+          type: integer
+          format: int64
+          minimum: 0
+        chunksTotal:
+          type: integer
+          minimum: 0
+          maximum: 100000000
+        chunksDone:
+          type: integer
+          minimum: 0
+          maximum: 100000000
+          description: Needs `chunksTotal` and must not be more than it.
+    ErrorReportReceived:
+      type: object
+      required:
+      - id
+      properties:
+        id:
+          type: string
+          format: uuid
     Limits:
       type: object
       properties:
@@ -783,9 +908,17 @@ components:
             chunk reads and uploads are refused until the month ends. disabled: the kill switch is on.'
         maxChunksInFlight:
           type: integer
-          description: Chunk transfers this token may run at once, all files together.
+          description: Chunk downloads this token may run at once, all files together.
         maxChunksInFlightPerFile:
           type: integer
+          description: Of those, how many may belong to one file.
+        maxChunkUploadsInFlight:
+          type: integer
+          description: Chunk uploads (`PUT .../chunks/{index}`) this token may run at once, all files together. One more answers 429.
+            Halved while `apiState` is `reduced`. Use it as the number of upload workers.
+        maxChunkUploadsInFlightPerFile:
+          type: integer
+          description: Of those, how many may belong to one file.
         bytesPerSecond:
           oneOf:
           - type: integer
