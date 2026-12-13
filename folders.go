@@ -28,8 +28,6 @@ var (
 const (
 	// RootFolder is the parent id that means the top level of the drive.
 	RootFolder = "root"
-
-	folderKeyVersion = 1
 )
 
 // Folder is a folder of the drive. Name is empty when the sealed name did not open (see Err), and also from
@@ -87,7 +85,11 @@ func (e *Engine) openFolderKey(item api.FolderSummary) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: folder key: %v", ErrDamaged, err)
 	}
-	key, err := crypto.UnwrapKey(e.accountKey, wrapped, crypto.PurposeFolderKey, item.ID)
+	driveKey, err := e.driveKey(item.KeyVersion)
+	if err != nil {
+		return nil, err
+	}
+	key, err := crypto.UnwrapKey(driveKey, wrapped, crypto.PurposeFolderKey, item.ID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: folder key: %v", ErrDamaged, err)
 	}
@@ -108,7 +110,8 @@ func openFolderName(key []byte, item api.FolderSummary) (string, error) {
 
 // nameHash is the base64url name hash of a folder name in this drive.
 func (e *Engine) nameHash(name string) (string, error) {
-	indexKey, err := crypto.FolderNameIndexKey(e.accountKey)
+	driveKey, _ := e.newItemKey()
+	indexKey, err := crypto.FolderNameIndexKey(driveKey)
 	if err != nil {
 		return "", err
 	}
@@ -151,12 +154,13 @@ func (e *Engine) CreateFolder(ctx context.Context, parentID, name string) (Folde
 	if err != nil {
 		return Folder{}, err
 	}
+	driveKey, keyVersion := e.newItemKey()
 	folderKey, err := crypto.RandomBytes(crypto.KeySize)
 	if err != nil {
 		return Folder{}, err
 	}
 	defer clear(folderKey)
-	wrapped, err := crypto.WrapKey(e.accountKey, folderKey, crypto.PurposeFolderKey, id)
+	wrapped, err := crypto.WrapKey(driveKey, folderKey, crypto.PurposeFolderKey, id)
 	if err != nil {
 		return Folder{}, err
 	}
@@ -166,7 +170,7 @@ func (e *Engine) CreateFolder(ctx context.Context, parentID, name string) (Folde
 	}
 	body := api.CreateFolder{
 		ID: id, WrappedKey: crypto.EncodeBase64URL(wrapped), EncryptedMetadata: crypto.EncodeBase64URL(sealedName),
-		NameHash: hash, KeyVersion: folderKeyVersion,
+		NameHash: hash, KeyVersion: keyVersion,
 	}
 	if parentID != "" && parentID != RootFolder {
 		body.ParentID = &parentID

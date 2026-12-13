@@ -97,6 +97,10 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if body.KeyVersion != s.KeyVersion {
+		writeError(w, http.StatusBadRequest, "invalid_input", "the key version is not the one in use", 0)
+		return
+	}
 	created := &storedFolder{nameHash: body.NameHash, FolderSummary: api.FolderSummary{
 		ID: body.ID, ParentID: body.ParentID, Depth: depth, WrappedKey: body.WrappedKey,
 		EncryptedMetadata: body.EncryptedMetadata, KeyVersion: body.KeyVersion, CreatedBy: s.UserID, CreatedAt: time.Now().UTC(),

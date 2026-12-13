@@ -179,13 +179,14 @@ func (e *Engine) completeUpload(ctx context.Context, file File, fileKey, prefix 
 	if err != nil {
 		return err
 	}
-	wrapped, err := crypto.WrapKey(e.accountKey, fileKey, crypto.PurposeFileKey, file.ID)
+	driveKey, keyVersion := e.newItemKey()
+	wrapped, err := crypto.WrapKey(driveKey, fileKey, crypto.PurposeFileKey, file.ID)
 	if err != nil {
 		return err
 	}
 	_, err = e.client.CompleteUpload(ctx, e.driveID, file.ID, api.CompleteUpload{
 		ChunkCount: int(file.ChunkCount), EncryptedMetadata: crypto.EncodeBase64URL(meta),
-		WrappedDataKey: crypto.EncodeBase64URL(wrapped), NoncePrefix: crypto.EncodeBase64URL(prefix), KeyVersion: 1,
+		WrappedDataKey: crypto.EncodeBase64URL(wrapped), NoncePrefix: crypto.EncodeBase64URL(prefix), KeyVersion: keyVersion,
 	})
 	return err
 }

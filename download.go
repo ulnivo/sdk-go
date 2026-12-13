@@ -59,7 +59,7 @@ func (e *Engine) planDownload(ctx context.Context, fileID string) (*downloadPlan
 	if err != nil {
 		return nil, err
 	}
-	fileKey, meta, err := e.openFile(fileID, m.WrappedDataKey, m.EncryptedMetadata)
+	fileKey, meta, err := e.openFile(fileID, m.WrappedDataKey, m.EncryptedMetadata, m.KeyVersion)
 	if err != nil {
 		return nil, err
 	}

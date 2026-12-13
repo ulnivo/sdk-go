@@ -21,6 +21,13 @@ func (c *Client) KeyMaterial(ctx context.Context) (KeyMaterial, error) {
 	return out, err
 }
 
+// OrganizationKeys calls GET /organizations/{id}/key.
+func (c *Client) OrganizationKeys(ctx context.Context, organizationID string) (OrganizationKeys, error) {
+	var out OrganizationKeys
+	err := c.doJSON(ctx, http.MethodGet, "/organizations/"+url.PathEscape(organizationID)+"/key", nil, nil, &out, true)
+	return out, err
+}
+
 // ListFiles calls GET /drives/{drive}/files.
 func (c *Client) ListFiles(ctx context.Context, drive string, p ListFilesParams) (FileList, error) {
 	query := url.Values{}

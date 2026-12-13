@@ -25,10 +25,27 @@ type KeyMaterial struct {
 	Kind              string    `json:"kind"`
 	Scopes            []string  `json:"scopes"`
 	DriveIDs          []string  `json:"driveIds"`
+	Drives            []Drive   `json:"drives"`
 	ExpiresAt         time.Time `json:"expiresAt"`
 	WrappedAccountKey string    `json:"wrappedAccountKey"`
 	PublicKey         string    `json:"publicKey"`
 	WrappedPrivateKey string    `json:"wrappedPrivateKey"`
+}
+
+// Drive is a drive the token can work in, as the key material names it.
+type Drive struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+// OrganizationKeys is the answer of GET /organizations/{id}/key: the member's sealed copies of the organization key.
+type OrganizationKeys struct {
+	CurrentKeyVersion int `json:"currentKeyVersion"`
+	Keys              []struct {
+		KeyVersion            int    `json:"keyVersion"`
+		SealedOrganizationKey string `json:"sealedOrganizationKey"`
+	} `json:"keys"`
 }
 
 // FileSummary is one entry of a file list.

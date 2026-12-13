@@ -53,7 +53,7 @@ func (e *Engine) describe(item api.FileSummary) File {
 	if item.FolderID != nil {
 		f.FolderID = *item.FolderID
 	}
-	_, meta, err := e.openFile(item.ID, item.WrappedDataKey, item.EncryptedMetadata)
+	_, meta, err := e.openFile(item.ID, item.WrappedDataKey, item.EncryptedMetadata, item.KeyVersion)
 	if err != nil {
 		f.Err = err
 		return f
@@ -63,12 +63,16 @@ func (e *Engine) describe(item api.FileSummary) File {
 }
 
 // openFile opens a file's key and metadata from the texts the server stores.
-func (e *Engine) openFile(fileID, wrappedKey, sealedMetadata string) (fileKey []byte, meta crypto.FileMetadata, err error) {
+func (e *Engine) openFile(fileID, wrappedKey, sealedMetadata string, keyVersion int) (fileKey []byte, meta crypto.FileMetadata, err error) {
 	wrapped, err := crypto.DecodeBase64URL(wrappedKey)
 	if err != nil {
 		return nil, meta, fmt.Errorf("%w: wrapped key: %v", ErrDamaged, err)
 	}
-	if fileKey, err = crypto.UnwrapKey(e.accountKey, wrapped, crypto.PurposeFileKey, fileID); err != nil {
+	driveKey, err := e.driveKey(keyVersion)
+	if err != nil {
+		return nil, meta, err
+	}
+	if fileKey, err = crypto.UnwrapKey(driveKey, wrapped, crypto.PurposeFileKey, fileID); err != nil {
 		return nil, meta, fmt.Errorf("%w: file key: %v", ErrDamaged, err)
 	}
 	sealed, err := crypto.DecodeBase64URL(sealedMetadata)

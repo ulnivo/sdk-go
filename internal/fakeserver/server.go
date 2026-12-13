@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,6 +58,21 @@ type Server struct {
 	chunkReadsNow  atomic.Int32
 	MaxReadsSeen   atomic.Int32
 	chunkWritesNow atomic.Int32
+	// DriveID is the only drive the server serves; it defaults to the user's own. UseOrganization changes it.
+	DriveID string
+	// OrgKeys are the organization keys by version when the drive is an organization drive; nil in the personal drive.
+	OrgKeys map[int][]byte
+	// OrgName is the name the server gives the organization drive.
+	OrgName string
+	// KeyVersion is the key version new files and folders must carry (1 in the personal drive).
+	KeyVersion int
+	// KeyFetches counts GET /organizations/{id}/key requests.
+	KeyFetches atomic.Int32
+
+	privateScalar []byte
+	publicKey     []byte
+	// TokenDriveIDs is what key-material says about the drives the token is limited to; empty means every drive.
+	TokenDriveIDs []string
 	// MaxWritesSeen is the most chunk uploads that were in flight together.
 	MaxWritesSeen atomic.Int32
 	// ChunkWriteLimit is the upload gate: more chunk uploads at once get a 429. It defaults to 2, like the real server.
@@ -84,6 +100,11 @@ func New(t testing.TB) *Server {
 	s := &Server{t: t, files: map[string]*storedFile{}, uploads: map[string]*pendingUpload{}, ChunkSize: 16 << 10, UserID: "user-1", ChunkWriteLimit: 2, Scopes: []string{"read", "upload", "folder"}}
 	s.TokenID = "018f3b7e-0000-4000-8000-000000000001"
 	s.AccountKey = mustRandom(t, crypto.KeySize)
+	s.DriveID, s.KeyVersion, s.OrgName = s.UserID, 1, "Acme"
+	var keyPairError error
+	if s.privateScalar, s.publicKey, keyPairError = crypto.NewKeyPair(); keyPairError != nil {
+		t.Fatal(keyPairError)
+	}
 	auth, unlock := mustRandom(t, crypto.KeySize), mustRandom(t, crypto.KeySize)
 	s.bearer = "ulnivo_pat_" + crypto.EncodeBase64URL(auth)
 	s.TokenText = s.bearer + "." + crypto.EncodeBase64URL(unlock)
@@ -92,6 +113,7 @@ func New(t testing.TB) *Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+apiPrefix+"/limits", s.handleLimits)
 	mux.HandleFunc("GET "+apiPrefix+"/api-token/key-material", s.handleKeyMaterial(unlock))
+	mux.HandleFunc("GET "+apiPrefix+"/organizations/{drive}/key", s.handleOrganizationKeys)
 	mux.HandleFunc("GET "+apiPrefix+"/drives/{drive}/files", s.handleListFiles)
 	mux.HandleFunc("GET "+apiPrefix+"/drives/{drive}/folders", s.handleListFolders)
 	mux.HandleFunc("POST "+apiPrefix+"/drives/{drive}/folders", s.handleCreateFolder)
@@ -107,6 +129,53 @@ func New(t testing.TB) *Server {
 	s.URL = s.http.URL
 	t.Cleanup(s.http.Close)
 	return s
+}
+
+// UseOrganization makes the server an organization drive with the given id: organization keys for versions 1 to
+// versions are made, new files use the newest, and the token names the organization (the real server gives an
+// organization key to such a token only).
+func (s *Server) UseOrganization(id string, versions int) {
+	s.DriveID, s.KeyVersion = id, versions
+	s.OrgKeys = map[int][]byte{}
+	for version := 1; version <= versions; version++ {
+		s.OrgKeys[version] = mustRandom(s.t, crypto.KeySize)
+	}
+	s.TokenDriveIDs = []string{id}
+}
+
+// driveKey is the key that wraps item keys of a key version.
+func (s *Server) driveKey(version int) []byte {
+	if s.OrgKeys == nil {
+		return s.AccountKey
+	}
+	key, ok := s.OrgKeys[version]
+	if !ok {
+		s.t.Fatalf("fakeserver: no organization key for version %d", version)
+	}
+	return key
+}
+
+func (s *Server) handleOrganizationKeys(w http.ResponseWriter, r *http.Request) {
+	s.KeyFetches.Add(1)
+	id := r.PathValue("drive")
+	if !slices.Contains(s.TokenDriveIDs, id) {
+		writeError(w, http.StatusForbidden, "drive_not_allowed", "this token may not use this drive", 0)
+		return
+	}
+	if s.OrgKeys == nil || id != s.DriveID {
+		writeError(w, http.StatusNotFound, "not_found", "not found", 0)
+		return
+	}
+	out := api.OrganizationKeys{CurrentKeyVersion: s.KeyVersion}
+	for version := 1; version <= s.KeyVersion; version++ {
+		sealed, err := crypto.SealOrganizationKey(s.publicKey, s.OrgKeys[version], version)
+		must(s.t, err)
+		out.Keys = append(out.Keys, struct {
+			KeyVersion            int    `json:"keyVersion"`
+			SealedOrganizationKey string `json:"sealedOrganizationKey"`
+		}{version, crypto.EncodeBase64URL(sealed)})
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // Client returns an HTTP client for the server.
@@ -164,9 +233,9 @@ func (s *Server) AddFile(name, contentType string, data []byte) string {
 	}
 	meta, err := crypto.SealFileMetadata(fileKey, id, crypto.FileMetadata{Name: name, ContentType: contentType, PlaintextSize: int64(len(data)), ChunkCount: int64(len(f.chunks))})
 	must(s.t, err)
-	wrapped, err := crypto.WrapKey(s.AccountKey, fileKey, crypto.PurposeFileKey, id)
+	wrapped, err := crypto.WrapKey(s.driveKey(s.KeyVersion), fileKey, crypto.PurposeFileKey, id)
 	must(s.t, err)
-	f.meta = api.CompleteUpload{ChunkCount: len(f.chunks), EncryptedMetadata: crypto.EncodeBase64URL(meta), WrappedDataKey: crypto.EncodeBase64URL(wrapped), NoncePrefix: crypto.EncodeBase64URL(prefix), KeyVersion: 1}
+	f.meta = api.CompleteUpload{ChunkCount: len(f.chunks), EncryptedMetadata: crypto.EncodeBase64URL(meta), WrappedDataKey: crypto.EncodeBase64URL(wrapped), NoncePrefix: crypto.EncodeBase64URL(prefix), KeyVersion: s.KeyVersion}
 	s.mu.Lock()
 	s.files[id] = f
 	s.mu.Unlock()
@@ -184,7 +253,7 @@ func (s *Server) OpenFile(id string) (name, contentType string, data []byte) {
 	}
 	wrapped, err := crypto.DecodeBase64URL(f.meta.WrappedDataKey)
 	must(s.t, err)
-	fileKey, err := crypto.UnwrapKey(s.AccountKey, wrapped, crypto.PurposeFileKey, id)
+	fileKey, err := crypto.UnwrapKey(s.driveKey(f.meta.KeyVersion), wrapped, crypto.PurposeFileKey, id)
 	must(s.t, err)
 	sealedMeta, err := crypto.DecodeBase64URL(f.meta.EncryptedMetadata)
 	must(s.t, err)
@@ -226,8 +295,12 @@ func (s *Server) handleKeyMaterial(unlock []byte) http.HandlerFunc {
 		must(s.t, err)
 		wrapped, err := crypto.WrapKey(key, s.AccountKey, crypto.PurposeAPITokenKey, s.TokenID)
 		must(s.t, err)
+		wrappedPrivate, err := crypto.WrapKey(s.AccountKey, s.privateScalar, crypto.PurposePrivateKey, crypto.EncodeBase64URL(s.publicKey))
+		must(s.t, err)
 		writeJSON(w, http.StatusOK, api.KeyMaterial{
-			TokenID: s.TokenID, UserID: s.UserID, Kind: "api", Scopes: s.Scopes, DriveIDs: []string{},
+			Drives:    s.drivesOfToken(),
+			PublicKey: crypto.EncodeBase64URL(s.publicKey), WrappedPrivateKey: crypto.EncodeBase64URL(wrappedPrivate),
+			TokenID: s.TokenID, UserID: s.UserID, Kind: "api", Scopes: s.Scopes, DriveIDs: s.TokenDriveIDs,
 			ExpiresAt: time.Now().Add(time.Hour), WrappedAccountKey: crypto.EncodeBase64URL(wrapped),
 		})
 	}
@@ -399,7 +472,7 @@ func (s *Server) handleComplete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) checkDrive(w http.ResponseWriter, r *http.Request) bool {
-	if r.PathValue("drive") != s.UserID {
+	if r.PathValue("drive") != s.DriveID {
 		writeError(w, http.StatusForbidden, "drive_not_allowed", "this token may not use this drive", 0)
 		return false
 	}
@@ -449,4 +522,17 @@ func (s *Server) holdReads(r *http.Request) {
 		case <-time.After(time.Millisecond):
 		}
 	}
+}
+
+// drivesOfToken is what the real server lists: the personal drive for a token with no drive list or one naming the
+// user, and the organization when the token names it.
+func (s *Server) drivesOfToken() []api.Drive {
+	var drives []api.Drive
+	if len(s.TokenDriveIDs) == 0 || slices.ContainsFunc(s.TokenDriveIDs, func(id string) bool { return strings.EqualFold(id, s.UserID) }) {
+		drives = append(drives, api.Drive{ID: s.UserID, Name: "Personal drive", Type: "personal"})
+	}
+	if s.OrgKeys != nil && slices.ContainsFunc(s.TokenDriveIDs, func(id string) bool { return strings.EqualFold(id, s.DriveID) }) {
+		drives = append(drives, api.Drive{ID: s.DriveID, Name: s.OrgName, Type: "organization"})
+	}
+	return drives
 }
