@@ -4,14 +4,17 @@ import (
 	"crypto/hkdf"
 	"crypto/sha256"
 	"errors"
+	"strconv"
 	"strings"
 )
 
 const (
 	tokenPrefix          = "ulnivo_pat_"
 	tokenUnlockInfo      = "ulnivo/api-token-unlock/v1"
-	PurposeAPITokenKey   = "account-key/api-token"
 	encodedKeyTextLength = 43
+
+	// PurposeAPITokenDriveKey is the purpose of a drive key wrapped for one API token.
+	PurposeAPITokenDriveKey = "drive-key/api-token"
 )
 
 var ErrInvalidToken = errors.New("ulnivo: not a valid API token (expected ulnivo_pat_<authPart>.<unlockPart>)")
@@ -51,13 +54,18 @@ func (t Token) Hash() [sha256.Size]byte { return sha256.Sum256([]byte(t.Bearer()
 
 func (t Token) String() string { return "ulnivo_pat_[redacted]" }
 
-// OpenAccountKey opens the account key the server stores for this token.
-func (t Token) OpenAccountKey(tokenID string, wrapped []byte) ([]byte, error) {
+// OpenDriveKey opens one version of a drive's key from the copy the server keeps for this token.
+func (t Token) OpenDriveKey(driveID string, keyVersion int, wrapped []byte) ([]byte, error) {
 	key, err := UnlockKey(t.unlock)
 	if err != nil {
 		return nil, err
 	}
-	return UnwrapKey(key, wrapped, PurposeAPITokenKey, strings.ToLower(tokenID))
+	return UnwrapKey(key, wrapped, PurposeAPITokenDriveKey, DriveKeyIdentifier(driveID, keyVersion))
+}
+
+// DriveKeyIdentifier names the drive and the version a token's drive key is bound to.
+func DriveKeyIdentifier(driveID string, keyVersion int) string {
+	return strings.ToLower(driveID) + "/" + strconv.Itoa(keyVersion)
 }
 
 // UnlockKey derives the wrapping key from an unlock part.

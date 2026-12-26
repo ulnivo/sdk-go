@@ -82,6 +82,10 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if body.KeyVersion != s.KeyVersion {
+		writeKeyVersionChanged(w)
+		return
+	}
 	depth := 0
 	if body.ParentID != nil {
 		parent := s.folder(*body.ParentID)
@@ -96,10 +100,6 @@ func (s *Server) handleCreateFolder(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "folder_exists", "a folder with this name already exists", 0)
 			return
 		}
-	}
-	if body.KeyVersion != s.KeyVersion {
-		writeError(w, http.StatusBadRequest, "invalid_input", "the key version is not the one in use", 0)
-		return
 	}
 	created := &storedFolder{nameHash: body.NameHash, FolderSummary: api.FolderSummary{
 		ID: body.ID, ParentID: body.ParentID, Depth: depth, WrappedKey: body.WrappedKey,

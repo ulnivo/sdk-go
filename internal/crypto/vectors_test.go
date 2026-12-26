@@ -54,7 +54,11 @@ func loadVectors(t *testing.T) (v struct {
 		Name, DriveKey, FolderName, IndexKey, Normalized, Hash string
 	}
 	APITokens []struct {
-		Name, TokenID, UnlockPart, AuthenticatedText, TokenText, TokenHash, WrappingKey, AccountKey, WrappedAccountKey string
+		Name, UnlockPart, AuthenticatedText, TokenText, TokenHash, WrappingKey string
+		DriveKeys                                                              []struct {
+			DriveID, Identifier, DriveKey, Wrapped string
+			KeyVersion                             int
+		}
 	} `json:"apiTokens"`
 }) {
 	t.Helper()
@@ -183,6 +187,8 @@ func TestVectorMetadataRefusals(t *testing.T) {
 				_, err = OpenFolderName(key, sealed, r.Identifier)
 			case PurposeTagMetadata:
 				_, _, err = OpenTag(key, sealed, r.Identifier)
+			case "file-thumbnail":
+				t.Skip("the SDK does not open thumbnails")
 			default:
 				t.Fatalf("unknown purpose %q", r.Purpose)
 			}
@@ -259,13 +265,24 @@ func TestVectorAPITokens(t *testing.T) {
 			if err != nil || !bytes.Equal(wrapping, unhex(t, a.WrappingKey)) {
 				t.Errorf("unlock key = %x, %v", wrapping, err)
 			}
-			wrapped := unhex(t, a.WrappedAccountKey)
-			key, err := token.OpenAccountKey(a.TokenID, wrapped)
-			if err != nil || !bytes.Equal(key, unhex(t, a.AccountKey)) {
-				t.Errorf("account key = %x, %v", key, err)
+			if len(a.DriveKeys) == 0 {
+				t.Fatal("no drive keys to check")
 			}
-			if _, err := token.OpenAccountKey("another-id", wrapped); err == nil {
-				t.Error("opened with another token id")
+			for _, d := range a.DriveKeys {
+				if got := DriveKeyIdentifier(d.DriveID, d.KeyVersion); got != d.Identifier {
+					t.Errorf("identifier = %q, want %q", got, d.Identifier)
+				}
+				wrapped := unhex(t, d.Wrapped)
+				key, err := token.OpenDriveKey(d.DriveID, d.KeyVersion, wrapped)
+				if err != nil || !bytes.Equal(key, unhex(t, d.DriveKey)) {
+					t.Errorf("drive key = %x, %v", key, err)
+				}
+				if _, err := token.OpenDriveKey(d.DriveID, d.KeyVersion+1, wrapped); err == nil {
+					t.Error("opened as another version")
+				}
+				if _, err := token.OpenDriveKey("another-drive", d.KeyVersion, wrapped); err == nil {
+					t.Error("opened as the key of another drive")
+				}
 			}
 		})
 	}

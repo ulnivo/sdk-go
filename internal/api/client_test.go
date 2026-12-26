@@ -67,14 +67,18 @@ func TestKeyMaterialOpensWithTheToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapped, err := crypto.DecodeBase64URL(material.WrappedAccountKey)
+	if material.Drives == nil || len(*material.Drives) != 1 || len((*material.Drives)[0].Keys) != 1 {
+		t.Fatalf("drives = %+v, want one with one key", material.Drives)
+	}
+	drive := (*material.Drives)[0]
+	wrapped, err := crypto.DecodeBase64URL(drive.Keys[0].WrappedKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	token, _ := crypto.ParseToken(f.srv.TokenText)
-	key, err := token.OpenAccountKey(material.TokenID, wrapped)
-	if err != nil || !bytes.Equal(key, f.srv.AccountKey) {
-		t.Fatalf("account key = %x, %v", key, err)
+	key, err := token.OpenDriveKey(drive.ID, drive.Keys[0].KeyVersion, wrapped)
+	if err != nil || !bytes.Equal(key, f.srv.DriveKey(1)) {
+		t.Fatalf("drive key = %x, %v", key, err)
 	}
 	limits, err := f.client.Limits(context.Background())
 	if err != nil || limits.MaxChunksInFlight != 4 || limits.ChunkSizeBytes != int64(f.srv.ChunkSize) {

@@ -87,6 +87,32 @@ err := ulnivo.DiscardPartialDownload(file, dir)
 
 Both take the `File` you got from `ListFiles` (or from an earlier `DownloadToFolder`) and read local files only.
 
+### Downloading a share link
+
+A share link needs no API token. The SDK sends none, and the server never gets the key in the link.
+
+```go
+link, err := ulnivo.ParseShareLink(text) // https://…/s?token=…#… or ulnivo://share/…/…
+if err != nil {
+	log.Fatal(err)
+}
+// link.Site is the address in the link. The SDK never connects to it, only to BaseURL: compare the two first.
+share, err := ulnivo.OpenShare(ctx, ulnivo.Config{BaseURL: "https://your-ulnivo-server"}, link)
+if err != nil {
+	log.Fatal(err) // ErrShareNotFound: removed, expired, or the file is gone; ErrShareKey: the link is incomplete
+}
+fmt.Println(share.File().Name, share.File().Size)
+path, _, err := share.DownloadToFolder(ctx, "downloads", ulnivo.FolderDownloadOptions{})
+```
+
+The file comes over one connection, like in a browser, and a stopped download continues when the same link is downloaded into the same folder again. The name comes from whoever shares the file: show it with the size, and ask, before you download something a link brought.
+
+## Drives and keys
+
+A token carries the keys of the drives it was made for and nothing else, so it cannot open the rest of the account. `Config.DriveID` chooses the drive (by name or id) when there are several; `ListDrives` shows them.
+
+A drive gets a new key when someone is removed from an organization or when the owner replaces their keys. A running `Engine` notices this and fetches the new key by itself, also in the middle of an upload. When the token has not received the new key yet, calls return `ErrNewKeyNeeded`: opening Ulnivo in the browser once adds it. Only a browser can do that, because the server never sees the keys.
+
 ## Folders
 
 Folder names are sealed like file names; the server only sees a keyed name hash, which is how it refuses two folders with the same name in one folder (capitals and accent form do not matter).
@@ -113,7 +139,6 @@ eng.Upload(ctx, f, size, ulnivo.UploadOptions{Name: "app.zip", FolderID: path.ID
 - Downloads fetch several chunks at once, within the server's `GET /limits`, and halve that on 429 or 503.
 - Failed requests retry with exponential backoff and jitter and honor `Retry-After`.
 - Uploads seal each chunk once and resend the same bytes after a failure, so a nonce is never reused.
-- Personal drive only: organization key material is not available to API tokens yet.
 - Uploads do not resume across restarts; downloads to a folder do.
 
 ## Spec

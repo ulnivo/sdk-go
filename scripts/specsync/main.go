@@ -34,23 +34,29 @@ func run(src, dst string) error {
 		return err
 	}
 	for _, name := range []string{"WIRE-FORMAT.md", "vectors.json"} {
-		raw, err := os.ReadFile(filepath.Join(src, name))
+		text, err := readText(filepath.Join(src, name))
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(dst, name), raw, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dst, name), []byte(text), 0o644); err != nil {
 			return err
 		}
 	}
-	raw, err := os.ReadFile(filepath.Join(src, "openapi.yaml"))
+	text, err := readText(filepath.Join(src, "openapi.yaml"))
 	if err != nil {
 		return err
 	}
-	out, err := filterOpenAPI(string(raw))
+	out, err := filterOpenAPI(text)
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dst, "openapi.yaml"), []byte(out), 0o644)
+}
+
+// readText reads a file with plain line feeds: a checkout on Windows may have CRLF line ends.
+func readText(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	return strings.ReplaceAll(string(raw), "\r\n", "\n"), err
 }
 
 var refPattern = regexp.MustCompile(`\$ref: '#/components/(\w+)/(\w+)'`)

@@ -599,12 +599,9 @@ func TestOrganizationDriveUploadsAndMakesFoldersWithTheNewestKey(t *testing.T) {
 func TestOrganizationDriveRefusesATokenThatDoesNotNameIt(t *testing.T) {
 	srv := fakeserver.New(t)
 	srv.UseOrganization(testOrganizationID, 1)
-	srv.TokenDriveIDs = nil // a token with no drive list
+	srv.TokenDriveIDs = []string{srv.UserID}
 	if _, err := openOrganization(t, srv, testOrganizationID); !errors.Is(err, ErrDriveNotAllowed) {
 		t.Fatalf("got %v, want ErrDriveNotAllowed", err)
-	}
-	if srv.KeyFetches.Load() != 0 {
-		t.Error("the organization key was requested although the token does not name the drive")
 	}
 }
 
@@ -626,14 +623,6 @@ func TestOpenAsksForTheDriveWhenTheTokenNamesSeveral(t *testing.T) {
 	eng, err := openOrganization(t, srv, strings.ToUpper(testOrganizationID))
 	if err != nil || eng.DriveID() != testOrganizationID {
 		t.Fatalf("open with the organization chosen: %v", err)
-	}
-}
-
-func TestOpenPicksThePersonalDriveForATokenWithNoDriveList(t *testing.T) {
-	srv := fakeserver.New(t)
-	eng, err := openOrganization(t, srv, "")
-	if err != nil || eng.DriveID() != srv.UserID {
-		t.Fatalf("drive %v, error %v", eng, err)
 	}
 }
 
@@ -667,8 +656,8 @@ func TestListDrivesShowsTheChoicesWithoutOpeningAnyKey(t *testing.T) {
 	if err != nil || len(drives) != 2 || drives[0].Name != "Personal drive" || drives[1].Name != "Acme" || !drives[1].Organization {
 		t.Fatalf("drives %+v, error %v", drives, err)
 	}
-	if srv.KeyFetches.Load() != 0 {
-		t.Error("listing the drives fetched the organization key")
+	if srv.Requests("") != 1 {
+		t.Error("listing the drives took more than one request")
 	}
 }
 
@@ -679,5 +668,29 @@ func TestOpenWithATokenThatListsNoDriveIsRefused(t *testing.T) {
 	srv.TokenDriveIDs = []string{"99999999-2222-4333-8444-555555555555"} // an organization the person has left
 	if _, err := openOrganization(t, srv, ""); !errors.Is(err, ErrNoDrive) {
 		t.Fatalf("got %v, want ErrNoDrive", err)
+	}
+}
+
+func TestOpenAndListDrivesNameAServerThatIsTooOld(t *testing.T) {
+	srv := fakeserver.New(t)
+	srv.OmitDriveKeys = true
+	if _, err := openOrganization(t, srv, ""); !errors.Is(err, ErrServerTooOld) {
+		t.Errorf("Open without drive keys: got %v, want ErrServerTooOld", err)
+	}
+	srv.OmitDrives = true
+	if _, err := openOrganization(t, srv, ""); !errors.Is(err, ErrServerTooOld) {
+		t.Errorf("Open: got %v, want ErrServerTooOld (not ErrNoDrive)", err)
+	}
+	if _, err := ListDrives(context.Background(), Config{BaseURL: srv.URL, Token: srv.TokenText, HTTPClient: srv.Client()}); !errors.Is(err, ErrServerTooOld) {
+		t.Errorf("ListDrives: got %v, want ErrServerTooOld", err)
+	}
+}
+
+func TestATokenNamingTheOwnPersonalDriveIsListed(t *testing.T) {
+	srv := fakeserver.New(t)
+	srv.TokenDriveIDs = []string{srv.UserID}
+	drives, err := ListDrives(context.Background(), Config{BaseURL: srv.URL, Token: srv.TokenText, HTTPClient: srv.Client()})
+	if err != nil || len(drives) != 1 || drives[0].ID != srv.UserID || drives[0].Organization {
+		t.Fatalf("drives %+v, error %v", drives, err)
 	}
 }

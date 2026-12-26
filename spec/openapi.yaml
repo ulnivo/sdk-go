@@ -18,7 +18,7 @@ info:
     carry `Retry-After`. Errors: see `Error` and `ErrorCode`.
 
 
-    **Typical upload with a token (scope `upload`).** `GET /api-token/key-material` (get `userId`, open the account key) →
+    **Typical upload with a token (scope `upload`).** `GET /api-token/key-material` (get `userId`, open the drive keys) →
     `POST /drives/{userId}/uploads` → for each sealed chunk `PUT .../chunks/{index}` (skip the indexes in `GET .../uploads/{fileId}`)
     → `POST .../complete`. **Typical download (scope `read`).** `GET .../files` → `GET .../files/{fileId}/manifest` → `GET
     .../chunks/{index}` in parallel within `maxChunksInFlight`.'
@@ -570,7 +570,7 @@ paths:
               $ref: '#/components/schemas/JsonObject'
       description: 'Body: `id`, `parentId` (null for the top level), `wrappedKey`, `encryptedMetadata`, `nameHash` (32 bytes,
         base64url, required) and `keyVersion`. Scope `folder` (a token with it may make folders and do nothing else, and only
-        in its own personal drive: another drive answers 403 `personal_drive_only`). The name hash is made by the client;
+        in a drive where the user''s role may make folders, a viewer''s token cannot). The name hash is made by the client;
         two folders of one drive in one folder cannot share it.'
   /drives/{driveOwnerId}/tags:
     get:
@@ -602,6 +602,77 @@ paths:
         schema:
           type: string
         description: 'The drive: the user''s own id for the personal drive, or an organization id.'
+  /public/shares/{token}:
+    get:
+      summary: Describe a shared file
+      description: >-
+        What a visitor with a share link sees: the sealed metadata and the sizes. The key that opens them is only in the link,
+        after the `#`, and is never sent here (WIRE-FORMAT section 10). A link that is unknown, was removed or has expired, or
+        whose file is gone, always answers the same 404 `not_found`. No sign-in and no token.
+      tags:
+      - public
+      - sdk
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicShare'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The token of the link.
+  /public/shares/{token}/content:
+    get:
+      summary: Download a shared file
+      description: >-
+        The sealed chunks one after the other (WIRE-FORMAT section 6). `Range` is honoured, so a broken download asks for the
+        rest with `bytes=<start>-`. Read the file over one connection: every request counts as a download for the limits.
+      tags:
+      - public
+      - sdk
+      security: []
+      responses:
+        '200':
+          description: The whole file
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: The asked range
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '416':
+          description: The range is outside the file
+        '429':
+          description: Too many downloads at once from this address or of this file; wait for `Retry-After` seconds.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/Busy'
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The token of the link.
 components:
   securitySchemes:
     apiToken:
@@ -629,6 +700,8 @@ components:
     ErrorCode:
       type: string
       enum:
+      - account_banned
+      - account_keys_changed
       - allowance_exhausted
       - already_exists
       - api_budget_exhausted
@@ -649,6 +722,7 @@ components:
       - invalid_api_token
       - invalid_credentials
       - invalid_input
+      - invalid_manifest
       - invalid_member_target
       - invalid_organization_name
       - invalid_request
@@ -662,36 +736,47 @@ components:
       - members_changed
       - missing_api_key
       - missing_token
+      - no_thumbnail
       - not_found
-      - personal_drive_only
+      - owns_organizations
       - range_not_satisfiable
       - rate_limited
       - request_too_large
       - rotation_required
       - server_busy
+      - storage_busy
       - storage_full
+      - thumbnail_too_large
       - too_many_api_token_attempts
       - too_many_api_tokens
       - too_many_downloads_from_address
       - too_many_downloads_of_file
       - too_many_error_reports
       - too_many_login_attempts
+      - too_many_passphrase_attempts
       - too_many_registrations
       - too_many_verification_requests
       - upload_timed_out
       - user_not_found
+      - vault_already_set
+      - vault_not_set
       - verification_code_attempts_exceeded
       - verification_code_expired
       - verification_code_resend_too_soon
       - verification_code_wrong
       - verification_email_failed
       - wrong_current_password
+      - wrong_recovery_key
       description: 'Stable error codes. A code never changes its meaning or its status; new codes may be added.
 
 
         | code | status | meaning |
 
         |---|---|---|
+
+        | `account_banned` | 403 | this account has been blocked |
+
+        | `account_keys_changed` | 409 | the keys of the account were replaced meanwhile: sign in again and retry |
 
         | `allowance_exhausted` | 429 | this account has used its allowance of bytes for now |
 
@@ -735,6 +820,8 @@ components:
 
         | `invalid_input` | 400 | the input is not valid |
 
+        | `invalid_manifest` | 400 | the signed member list is not valid |
+
         | `invalid_member_target` | 400 | give either an email or a user id |
 
         | `invalid_organization_name` | 400 | the organization name must be 1 to 100 characters of text |
@@ -749,21 +836,23 @@ components:
 
         | `invalid_token` | 401 | the token is missing, invalid, expired or already used |
 
-        | `key_version_changed` | 409 | the organization key changed while you were adding this person: try again |
+        | `key_version_changed` | 409 | the key of this drive changed since it was opened: fetch the keys again and use the new one |
 
         | `last_owner` | 409 | an organization needs at least one owner: make someone else an owner first |
 
         | `limit_reached` | 409 | the drive has reached the limit for this |
 
-        | `members_changed` | 409 | the members changed while the new key was being made: try again |
+        | `members_changed` | 409 | the members changed while you were making this change: read the member lists again and retry |
 
         | `missing_api_key` | 401 | send the admin API key in the ''X-API-Key'' header |
 
         | `missing_token` | 401 | send the access token as ''Authorization: Bearer <token>'' |
 
+        | `no_thumbnail` | 404 | this file has no thumbnail yet |
+
         | `not_found` | 404 | not found / no such endpoint |
 
-        | `personal_drive_only` | 403 | a token with the folder scope may only make folders in its own personal drive |
+        | `owns_organizations` | 409 | the account is the only owner of an organization that has other members: make someone else an owner first |
 
         | `range_not_satisfiable` | 416 | the requested byte range is outside the file |
 
@@ -776,7 +865,11 @@ components:
 
         | `server_busy` | 503 | the server is busy with other transfers, try again shortly |
 
+        | `storage_busy` | 503 | the storage is asking us to slow down, send this chunk again after the Retry-After time |
+
         | `storage_full` | 413 | this drive has used all the storage it may have, delete files to make room |
+
+        | `thumbnail_too_large` | 413 | the thumbnail is larger than the allowed maximum |
 
         | `too_many_api_token_attempts` | 429 | too many wrong API tokens were sent from this address, wait a while and try
         again |
@@ -792,6 +885,8 @@ components:
         | `too_many_error_reports` | 429 | this account has sent too many problem reports for now, try again later |
 
         | `too_many_login_attempts` | 429 | too many sign-in attempts, wait a while and try again |
+
+        | `too_many_passphrase_attempts` | 429 | too many wrong passphrases, wait a while and try again |
 
         | `too_many_registrations` | 429 | too many accounts were made from this address lately, wait a while and try again
         |
@@ -810,11 +905,17 @@ components:
 
         | `verification_code_resend_too_soon` | 429 | a code was just sent, wait a little before asking for another |
 
+        | `vault_already_set` | 409 | the vault passphrase was already set |
+
+        | `vault_not_set` | 404 | the vault passphrase is not set yet |
+
         | `verification_code_wrong` | 400 | the verification code is wrong |
 
         | `verification_email_failed` | 503 | the verification email could not be sent, try again later |
 
-        | `wrong_current_password` | 400 | the current password is wrong |'
+        | `wrong_current_password` | 400 | the current password is wrong |
+
+        | `wrong_recovery_key` | 400 | the recovery key does not belong to this account |'
     JsonObject:
       type: object
       additionalProperties: true
@@ -953,14 +1054,14 @@ components:
           - type: 'null'
     TokenKeyMaterial:
       type: object
-      description: What a program that holds the whole token needs to open the account keys, and who the token is. The unlock
-        part (after the dot in the token) opens `wrappedAccountKey`; see spec/WIRE-FORMAT.md.
+      description: What a program that holds the whole token needs to work, and who the token is. The unlock part (after the
+        dot in the token) opens the keys of its drives and nothing else; see spec/WIRE-FORMAT.md section 5.1.
       properties:
         tokenId:
           type: string
         userId:
           type: string
-          description: 'The account the token acts for. It is also the id of the personal drive: use it as {driveOwnerId}.'
+          description: 'The account the token acts for. It is also the id of the personal drive.'
         kind:
           type: string
           enum:
@@ -975,24 +1076,41 @@ components:
             - upload
             - folder
             - manage
-        driveIds:
+        drives:
           type: array
+          description: 'The drives this token works in, the personal drive first: those its owner chose, without an organization
+            its owner has left. Organization names are stored in the clear, so the server returns them as they are; the personal
+            drive is called "Personal drive".'
           items:
-            type: string
-          description: Drives the token is limited to; empty means every drive the user can reach.
+            type: object
+            properties:
+              id:
+                type: string
+                description: 'Use it as {driveOwnerId}.'
+              name:
+                type: string
+              type:
+                type: string
+                enum:
+                - personal
+                - organization
+              keys:
+                type: array
+                description: 'The versions of the drive''s key the token carries, ascending. After the key of an organization
+                  changed, uploads answer 409 `key_version_changed` until the token''s owner opened the website, which adds the
+                  new version: read this again then.'
+                items:
+                  type: object
+                  properties:
+                    keyVersion:
+                      type: integer
+                    wrappedKey:
+                      type: string
+                      description: The drive key wrapped v2 by the unlock part, purpose drive-key/api-token. Base64url without
+                        padding, strict.
         expiresAt:
           type: string
           format: date-time
-        wrappedAccountKey:
-          type: string
-          description: The account key wrapped by the unlock part (wrapped key v2, purpose account-key/api-token). Base64url
-            without padding, strict.
-        publicKey:
-          type: string
-          description: P-256 public key, 65 bytes. Base64url without padding, strict.
-        wrappedPrivateKey:
-          type: string
-          description: The private key wrapped by the account key. Base64url without padding, strict.
     StartUploadRequest:
       type: object
       properties:
@@ -1000,6 +1118,28 @@ components:
           oneOf:
           - type: string
           - type: 'null'
+    PublicShare:
+      type: object
+      properties:
+        fileId:
+          type: string
+        encryptedMetadata:
+          type: string
+          description: Sealed with the file key, base64url.
+        noncePrefix:
+          type: string
+          description: 8 bytes, base64url.
+        cipherSizeBytes:
+          type: integer
+          format: int64
+        chunkSizeBytes:
+          type: integer
+          format: int64
+        expiresAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
     StartUploadResponse:
       type: object
       properties:
@@ -1011,6 +1151,9 @@ components:
         maxFileSizeBytes:
           type: integer
           format: int64
+        keyVersion:
+          type: integer
+          description: The version of the drive's key the file key must be wrapped with when the upload is completed. A client that does not hold it can stop before sending anything.
     UploadStatus:
       type: object
       properties:
@@ -1043,7 +1186,7 @@ components:
           description: File metadata v3. Base64url without padding, strict.
         wrappedDataKey:
           type: string
-          description: The file key wrapped v2 by the account key or the organization key. Base64url without padding, strict.
+          description: The file key wrapped v2 by the drive key. Base64url without padding, strict.
         noncePrefix:
           type: string
           description: The 8-byte per-file nonce prefix. Base64url without padding, strict.
@@ -1220,7 +1363,7 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     Forbidden:
-      description: '403: `insufficient_scope`, `drive_not_allowed`, `personal_drive_only` or `forbidden`.'
+      description: '403: `insufficient_scope`, `drive_not_allowed` or `forbidden`.'
       content:
         application/json:
           schema:
@@ -1232,7 +1375,7 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
     Busy:
-      description: '503 `server_busy`, `api_disabled`, `api_budget_exhausted` (or 429 `rate_limited`, `allowance_exhausted`):
+      description: '503 `server_busy`, `storage_busy` (a chunk upload the storage rate limited, send the same chunk again), `api_disabled`, `api_budget_exhausted` (or 429 `rate_limited`, `allowance_exhausted`):
         wait for Retry-After seconds, then try again.'
       headers:
         Retry-After:

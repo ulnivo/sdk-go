@@ -121,12 +121,17 @@ func (e *Engine) DownloadToFolder(ctx context.Context, fileID, dir string, opts 
 	if err != nil {
 		return "", File{}, err
 	}
+	return plan.toFolder(dir, opts, func(dst io.WriterAt, options DownloadOptions) error { return e.runDownload(ctx, plan, dst, options) })
+}
+
+// toFolder keeps the part file, the record and the final name of a download into dir; run does the transfer.
+func (plan *downloadPlan) toFolder(dir string, opts FolderDownloadOptions, run func(dst io.WriterAt, options DownloadOptions) error) (string, File, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", File{}, err
 	}
 	name := SafeFileName(plan.file.Name, plan.file.ID)
 	partPath, recordPath := partPaths(plan.file, dir)
-	state := sidecar{Version: sidecarVersion, FileID: fileID, ManifestHash: manifestHash(plan.manifest), KeyVersion: plan.manifest.KeyVersion, ChunkSize: plan.manifest.ChunkSizeBytes}
+	state := sidecar{Version: sidecarVersion, FileID: plan.file.ID, ManifestHash: manifestHash(plan.manifest), KeyVersion: plan.manifest.KeyVersion, ChunkSize: plan.manifest.ChunkSizeBytes}
 
 	part, resumed, err := openPart(partPath, state, plan.file.Size)
 	if err != nil {
@@ -134,7 +139,7 @@ func (e *Engine) DownloadToFolder(ctx context.Context, fileID, dir string, opts 
 	}
 	cp := &checkpoint{part: part, path: recordPath, state: state, done: resumed, written: map[int]string{}}
 
-	runErr := e.runDownload(ctx, plan, cp, DownloadOptions{Progress: opts.Progress, SkipChunk: cp.has, ChunkDone: cp.finished, ChunkProgress: opts.ChunkProgress})
+	runErr := run(cp, DownloadOptions{Progress: opts.Progress, SkipChunk: cp.has, ChunkDone: cp.finished, ChunkProgress: opts.ChunkProgress})
 	if flushErr := cp.flush(); runErr == nil {
 		runErr = flushErr
 	}

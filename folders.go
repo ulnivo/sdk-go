@@ -1,6 +1,7 @@
 package ulnivo
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -30,8 +31,8 @@ const (
 	RootFolder = "root"
 )
 
-// Folder is a folder of the drive. Name is empty when the sealed name did not open (see Err), and also from
-// FindFolder, which does not read names.
+// Folder is a folder of the drive. Name is empty when the sealed name did not open (see Err), and mostly also from
+// FindFolder, which reads names only when it has to.
 type Folder struct {
 	ID string
 	// ParentID is empty at the top level.
@@ -52,6 +53,13 @@ func (e *Engine) ListFolders(ctx context.Context, opts ListFoldersOptions) ([]Fo
 	list, err := e.client.ListFolders(ctx, e.driveID, api.ListFoldersParams{ParentID: opts.ParentID})
 	if err != nil {
 		return nil, scopeError(err, "read", "list folders")
+	}
+	versions := make([]int, len(list.Items))
+	for position, item := range list.Items {
+		versions[position] = item.KeyVersion
+	}
+	if err := e.prepareKeys(ctx, versions...); err != nil {
+		return nil, err
 	}
 	folders := make([]Folder, 0, len(list.Items))
 	for _, item := range list.Items {
@@ -108,9 +116,8 @@ func openFolderName(key []byte, item api.FolderSummary) (string, error) {
 	return name, nil
 }
 
-// nameHash is the base64url name hash of a folder name in this drive.
-func (e *Engine) nameHash(name string) (string, error) {
-	driveKey, _ := e.newItemKey()
+// nameHash is the base64url name hash of a folder name under a drive key.
+func nameHash(driveKey []byte, name string) (string, error) {
 	indexKey, err := crypto.FolderNameIndexKey(driveKey)
 	if err != nil {
 		return "", err
@@ -122,11 +129,13 @@ func (e *Engine) nameHash(name string) (string, error) {
 	return crypto.EncodeBase64URL(hash), nil
 }
 
-// FindFolder looks a folder up by its parent (empty or RootFolder for the top level) and name, using the name
-// hash, so no folder names are downloaded. Capitals and accent form do not matter. It needs the read scope.
-// The returned Folder has no Name.
+// FindFolder looks a folder up by its parent (empty or RootFolder for the top level) and name. Capitals and accent
+// form do not matter. It needs the read scope. The name hash is asked for first, so normally no folder names are
+// downloaded. The hash depends on the drive's key, and after a key change a folder keeps its old hash until a browser
+// has moved it, so a miss is checked again against the names in that place. The returned Folder may have no Name.
 func (e *Engine) FindFolder(ctx context.Context, parentID, name string) (Folder, error) {
-	hash, err := e.nameHash(name)
+	driveKey, _ := e.keys.current()
+	hash, err := nameHash(driveKey, name)
 	if err != nil {
 		return Folder{}, err
 	}
@@ -137,45 +146,63 @@ func (e *Engine) FindFolder(ctx context.Context, parentID, name string) (Folder,
 	if err != nil {
 		return Folder{}, scopeError(err, "read", "look up folders")
 	}
-	if len(list.Items) == 0 {
-		return Folder{}, fmt.Errorf("%w: %q", ErrFolderNotFound, name)
+	if len(list.Items) > 0 {
+		return folderOf(list.Items[0]), nil
 	}
-	return folderOf(list.Items[0]), nil
+	return e.findFolderByName(ctx, parentID, name)
+}
+
+// findFolderByName compares the decrypted names of the folders in parentID.
+func (e *Engine) findFolderByName(ctx context.Context, parentID, name string) (Folder, error) {
+	wanted, err := crypto.NormalizeFolderName(name)
+	if err != nil {
+		return Folder{}, err
+	}
+	folders, err := e.ListFolders(ctx, ListFoldersOptions{ParentID: parentID})
+	if err != nil {
+		return Folder{}, err
+	}
+	for _, folder := range folders {
+		if normalized, err := crypto.NormalizeFolderName(folder.Name); folder.Err == nil && err == nil && bytes.Equal(normalized, wanted) {
+			return folder, nil
+		}
+	}
+	return Folder{}, fmt.Errorf("%w: %q", ErrFolderNotFound, name)
 }
 
 // CreateFolder makes a folder inside parentID (empty or RootFolder for the top level). It needs the folder
 // scope. When the name is taken it returns ErrFolderExists.
 func (e *Engine) CreateFolder(ctx context.Context, parentID, name string) (Folder, error) {
-	hash, err := e.nameHash(name)
-	if err != nil {
-		return Folder{}, err
-	}
 	id, err := newID()
 	if err != nil {
 		return Folder{}, err
 	}
-	driveKey, keyVersion := e.newItemKey()
 	folderKey, err := crypto.RandomBytes(crypto.KeySize)
 	if err != nil {
 		return Folder{}, err
 	}
 	defer clear(folderKey)
-	wrapped, err := crypto.WrapKey(driveKey, folderKey, crypto.PurposeFolderKey, id)
-	if err != nil {
-		return Folder{}, err
-	}
 	sealedName, err := crypto.SealFolderName(folderKey, id, name)
 	if err != nil {
 		return Folder{}, err
 	}
-	body := api.CreateFolder{
-		ID: id, WrappedKey: crypto.EncodeBase64URL(wrapped), EncryptedMetadata: crypto.EncodeBase64URL(sealedName),
-		NameHash: hash, KeyVersion: keyVersion,
-	}
+	body := api.CreateFolder{ID: id, EncryptedMetadata: crypto.EncodeBase64URL(sealedName)}
 	if parentID != "" && parentID != RootFolder {
 		body.ParentID = &parentID
 	}
-	created, err := e.client.CreateFolder(ctx, e.driveID, body)
+	var created api.FolderSummary
+	err = e.withNewestKey(ctx, func(driveKey []byte, keyVersion int) error {
+		if body.NameHash, err = nameHash(driveKey, name); err != nil {
+			return err
+		}
+		wrapped, err := crypto.WrapKey(driveKey, folderKey, crypto.PurposeFolderKey, id)
+		if err != nil {
+			return err
+		}
+		body.WrappedKey, body.KeyVersion = crypto.EncodeBase64URL(wrapped), keyVersion
+		created, err = e.client.CreateFolder(ctx, e.driveID, body)
+		return err
+	})
 	if err != nil {
 		if api.HasCode(err, "folder_exists") {
 			return Folder{}, fmt.Errorf("%w: %q: %w", ErrFolderExists, name, err)

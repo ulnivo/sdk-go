@@ -20,16 +20,13 @@ type Limits struct {
 
 // KeyMaterial is the answer of GET /api-token/key-material.
 type KeyMaterial struct {
-	TokenID           string    `json:"tokenId"`
-	UserID            string    `json:"userId"`
-	Kind              string    `json:"kind"`
-	Scopes            []string  `json:"scopes"`
-	DriveIDs          []string  `json:"driveIds"`
-	Drives            []Drive   `json:"drives"`
-	ExpiresAt         time.Time `json:"expiresAt"`
-	WrappedAccountKey string    `json:"wrappedAccountKey"`
-	PublicKey         string    `json:"publicKey"`
-	WrappedPrivateKey string    `json:"wrappedPrivateKey"`
+	TokenID string   `json:"tokenId"`
+	UserID  string   `json:"userId"`
+	Kind    string   `json:"kind"`
+	Scopes  []string `json:"scopes"`
+	// Drives is nil when the server does not send it (a server older than the drive names).
+	Drives    *[]Drive  `json:"drives"`
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 // Drive is a drive the token can work in, as the key material names it.
@@ -37,15 +34,24 @@ type Drive struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Type string `json:"type"`
+	// Keys are the versions of the drive's key this token carries; none means a server older than this SDK.
+	Keys []DriveKey `json:"keys"`
 }
 
-// OrganizationKeys is the answer of GET /organizations/{id}/key: the member's sealed copies of the organization key.
-type OrganizationKeys struct {
-	CurrentKeyVersion int `json:"currentKeyVersion"`
-	Keys              []struct {
-		KeyVersion            int    `json:"keyVersion"`
-		SealedOrganizationKey string `json:"sealedOrganizationKey"`
-	} `json:"keys"`
+// DriveKey is one version of a drive's key, wrapped by the key that comes from the token's unlock part.
+type DriveKey struct {
+	KeyVersion int    `json:"keyVersion"`
+	WrappedKey string `json:"wrappedKey"`
+}
+
+// PublicShare is the answer of GET /public/shares/{token}: a shared file as the server knows it.
+type PublicShare struct {
+	FileID            string     `json:"fileId"`
+	EncryptedMetadata string     `json:"encryptedMetadata"`
+	NoncePrefix       string     `json:"noncePrefix"`
+	CipherSizeBytes   int64      `json:"cipherSizeBytes"`
+	ChunkSizeBytes    int64      `json:"chunkSizeBytes"`
+	ExpiresAt         *time.Time `json:"expiresAt"`
 }
 
 // FileSummary is one entry of a file list.
@@ -103,6 +109,8 @@ type StartedUpload struct {
 	FileID           string `json:"fileId"`
 	ChunkSizeBytes   int64  `json:"chunkSizeBytes"`
 	MaxFileSizeBytes int64  `json:"maxFileSizeBytes"`
+	// KeyVersion is the version of the drive's key the finished file must be wrapped with.
+	KeyVersion int `json:"keyVersion"`
 }
 
 // UploadStatus is the answer of GET .../uploads/{fileId}.

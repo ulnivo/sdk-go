@@ -26,7 +26,7 @@ const (
 type Config struct {
 	// BaseURL is the server address, with or without the /api/v1 suffix.
 	BaseURL string
-	// Bearer is the full Authorization bearer value: ulnivo_pat_<authPart>.
+	// Bearer is the full Authorization bearer value: ulnivo_pat_<authPart>. NewPublic ignores it.
 	Bearer     string
 	HTTPClient *http.Client
 	Retry      retry.Policy
@@ -42,17 +42,27 @@ type Client struct {
 	userAgent string
 }
 
-// New checks the config and returns a client.
+// New checks the config and returns a client that signs in with the bearer.
 func New(cfg Config) (*Client, error) {
+	if cfg.Bearer == "" {
+		return nil, errors.New("ulnivo: bearer value is empty")
+	}
+	return newClient(cfg)
+}
+
+// NewPublic returns a client for the public endpoints. It never sends an Authorization header.
+func NewPublic(cfg Config) (*Client, error) {
+	cfg.Bearer = ""
+	return newClient(cfg)
+}
+
+func newClient(cfg Config) (*Client, error) {
 	base, err := url.Parse(strings.TrimSpace(cfg.BaseURL))
 	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" {
 		return nil, errors.New("ulnivo: BaseURL must be an http or https address")
 	}
 	base.RawQuery, base.Fragment = "", ""
 	base.Path = strings.TrimSuffix(strings.TrimSuffix(base.Path, "/"), apiPath) + apiPath
-	if cfg.Bearer == "" {
-		return nil, errors.New("ulnivo: bearer value is empty")
-	}
 	c := &Client{base: base, bearer: cfg.Bearer, http: cfg.HTTPClient, retry: cfg.Retry, userAgent: cfg.UserAgent}
 	if c.http == nil {
 		c.http = &http.Client{}
@@ -71,7 +81,9 @@ func (c *Client) newRequest(ctx context.Context, method, path string, query url.
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.bearer)
+	if c.bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+c.bearer)
+	}
 	req.Header.Set("User-Agent", c.userAgent)
 	return req, nil
 }
@@ -80,13 +92,23 @@ func (c *Client) newRequest(ctx context.Context, method, path string, query url.
 func (c *Client) send(req *http.Request) (*http.Response, error) {
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, &transportError{err}
+		return nil, &transportError{withoutAddress(err, req.URL.Host)}
 	}
 	if resp.StatusCode >= 400 {
 		defer resp.Body.Close()
 		return nil, readError(resp)
 	}
 	return resp, nil
+}
+
+// withoutAddress leaves the address out of a connection error, all but the host: the path names a file or holds the
+// token of a share link, and such messages end up in logs and problem reports.
+func withoutAddress(err error, host string) error {
+	var urlError *url.Error
+	if errors.As(err, &urlError) {
+		return fmt.Errorf("%s: %w", host, urlError.Err)
+	}
+	return err
 }
 
 func readError(resp *http.Response) error {

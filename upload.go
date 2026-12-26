@@ -59,6 +59,11 @@ func (e *Engine) Upload(ctx context.Context, src io.ReaderAt, size int64, opts U
 	if err != nil {
 		return File{}, err
 	}
+	// The server names the key the finished file must be wrapped with. A token that lacks it stops here, before any
+	// content is sent, and not after the last chunk.
+	if err := e.requireNewest(ctx, started.KeyVersion); err != nil {
+		return File{}, err
+	}
 	chunkSize := started.ChunkSizeBytes
 	if chunkSize <= 0 || chunkSize > maxChunkSizeBytes {
 		return File{}, fmt.Errorf("server chose an unusable chunk size %d", chunkSize)
@@ -179,14 +184,15 @@ func (e *Engine) completeUpload(ctx context.Context, file File, fileKey, prefix 
 	if err != nil {
 		return err
 	}
-	driveKey, keyVersion := e.newItemKey()
-	wrapped, err := crypto.WrapKey(driveKey, fileKey, crypto.PurposeFileKey, file.ID)
-	if err != nil {
+	return e.withNewestKey(ctx, func(driveKey []byte, keyVersion int) error {
+		wrapped, err := crypto.WrapKey(driveKey, fileKey, crypto.PurposeFileKey, file.ID)
+		if err != nil {
+			return err
+		}
+		_, err = e.client.CompleteUpload(ctx, e.driveID, file.ID, api.CompleteUpload{
+			ChunkCount: int(file.ChunkCount), EncryptedMetadata: crypto.EncodeBase64URL(meta),
+			WrappedDataKey: crypto.EncodeBase64URL(wrapped), NoncePrefix: crypto.EncodeBase64URL(prefix), KeyVersion: keyVersion,
+		})
 		return err
-	}
-	_, err = e.client.CompleteUpload(ctx, e.driveID, file.ID, api.CompleteUpload{
-		ChunkCount: int(file.ChunkCount), EncryptedMetadata: crypto.EncodeBase64URL(meta),
-		WrappedDataKey: crypto.EncodeBase64URL(wrapped), NoncePrefix: crypto.EncodeBase64URL(prefix), KeyVersion: keyVersion,
 	})
-	return err
 }

@@ -38,6 +38,13 @@ func (e *Engine) ListFiles(ctx context.Context, opts ListOptions) ([]File, error
 		if err != nil {
 			return nil, err
 		}
+		versions := make([]int, len(page.Items))
+		for position, item := range page.Items {
+			versions[position] = item.KeyVersion
+		}
+		if err := e.prepareKeys(ctx, versions...); err != nil {
+			return nil, err
+		}
 		for _, item := range page.Items {
 			files = append(files, e.describe(item))
 		}

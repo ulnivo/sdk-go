@@ -10,7 +10,7 @@ import (
 
 func itoa(n int) string { return strconv.Itoa(n) }
 
-// openChunk builds the chunk cipher of a stored file the way a reader with the account key does.
+// openChunk builds the chunk cipher of a stored file the way a reader with the drive key does.
 func openChunk(t *testing.T, f *fixture, fileID string) *crypto.ChunkCipher {
 	t.Helper()
 	files, err := f.client.ListFiles(t.Context(), "user-1", listAll)
@@ -22,7 +22,7 @@ func openChunk(t *testing.T, f *fixture, fileID string) *crypto.ChunkCipher {
 			continue
 		}
 		wrapped, _ := crypto.DecodeBase64URL(item.WrappedDataKey)
-		key, err := crypto.UnwrapKey(f.srv.AccountKey, wrapped, crypto.PurposeFileKey, fileID)
+		key, err := crypto.UnwrapKey(f.srv.DriveKey(1), wrapped, crypto.PurposeFileKey, fileID)
 		if err != nil {
 			t.Fatal(err)
 		}
