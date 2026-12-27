@@ -30,24 +30,47 @@ func (c *Client) UploadStatus(ctx context.Context, drive, fileID string) (Upload
 
 // PutChunk stores one sealed chunk. The same bytes are sent again after a failure.
 func (c *Client) PutChunk(ctx context.Context, drive, fileID string, index int, sealed []byte) error {
-	return c.PutChunkProgress(ctx, drive, fileID, index, sealed, nil)
+	return c.PutChunkWatched(ctx, drive, fileID, index, sealed, ChunkWatch{})
 }
 
-// PutChunkProgress is PutChunk that also calls onSent with the bytes of the chunk handed to the connection so far
-// in the current attempt (it starts again from 0 when the chunk is sent again). onSent may be nil.
-func (c *Client) PutChunkProgress(ctx context.Context, drive, fileID string, index int, sealed []byte, onSent func(sent int64)) error {
+// ChunkWatch follows a chunk while it is sent. Both functions are optional.
+type ChunkWatch struct {
+	// Start runs before every attempt and may wait until the chunk may go out; its error ends the attempt. The sent
+	// function it returns is called when the last byte is handed to the connection, and again when the attempt ends.
+	Start func(ctx context.Context) (sent func(), err error)
+	// OnSent gets the bytes handed to the connection so far in the current attempt. It starts again from 0 when the
+	// chunk is sent again.
+	OnSent func(sent int64)
+}
+
+// PutChunkWatched is PutChunk with a watch on every attempt.
+func (c *Client) PutChunkWatched(ctx context.Context, drive, fileID string, index int, sealed []byte, watch ChunkWatch) error {
 	path := drivePath(drive, "uploads", fileID, "chunks", strconv.Itoa(index))
 	return c.retry.Do(ctx, RetryAdvice, func(int) error {
+		allSent := func() {}
+		if watch.Start != nil {
+			sent, err := watch.Start(ctx)
+			if err != nil {
+				return err
+			}
+			defer sent()
+			allSent = sent
+		}
 		req, err := c.newRequest(ctx, http.MethodPut, path, nil, bytes.NewReader(sealed))
 		if err != nil {
 			return err
 		}
 		req.Header.Set("Content-Type", "application/octet-stream")
-		if onSent != nil {
-			// A counting body keeps the exact length, so the request is not sent as chunked.
-			req.Body = io.NopCloser(&countingReader{r: bytes.NewReader(sealed), on: onSent})
-			req.ContentLength = int64(len(sealed))
-		}
+		// A counting body keeps the exact length, so the request is not sent as chunked.
+		req.Body = io.NopCloser(&countingReader{r: bytes.NewReader(sealed), on: func(n int64) {
+			if watch.OnSent != nil {
+				watch.OnSent(n)
+			}
+			if n == int64(len(sealed)) {
+				allSent()
+			}
+		}})
+		req.ContentLength = int64(len(sealed))
 		resp, err := c.send(req)
 		if err != nil {
 			return err

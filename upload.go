@@ -94,7 +94,8 @@ func (e *Engine) Upload(ctx context.Context, src io.ReaderAt, size int64, opts U
 }
 
 // uploadChunks seals and sends the chunks with several workers, each with its own buffer. The throttle keeps the
-// number of chunks on the wire within the server's limits and backs off on busy answers.
+// number of chunks in flight within the server's limits, lets some go out while others wait for their answer, and backs
+// off on busy answers.
 func (e *Engine) uploadChunks(ctx context.Context, fileID string, src io.ReaderAt, size, chunkSize int64, cc *crypto.ChunkCipher, report func(Progress), live *liveReporter) error {
 	chunkCount := int((size + chunkSize - 1) / chunkSize)
 	progress := &progressTracker{total: Progress{BytesTotal: size, ChunksTotal: chunkCount}, report: report}
@@ -169,7 +170,7 @@ func (e *Engine) sendChunk(ctx context.Context, fileID string, src io.ReaderAt, 
 
 // putChunk stores a sealed chunk; a 409 after a lost answer counts as stored when the server lists the index.
 func (e *Engine) putChunk(ctx context.Context, fileID string, index int, sealed []byte, onSent func(int64)) error {
-	err := e.client.PutChunkProgress(ctx, e.driveID, fileID, index, sealed, onSent)
+	err := e.client.PutChunkWatched(ctx, e.driveID, fileID, index, sealed, api.ChunkWatch{Start: e.startSending, OnSent: onSent})
 	if !api.HasCode(err, "already_exists") {
 		return err
 	}
@@ -181,6 +182,18 @@ func (e *Engine) putChunk(ctx context.Context, fileID string, index int, sealed 
 		return err
 	}
 	return nil
+}
+
+// startSending waits for the chunk's turn to go out. The wait can be long, so it looks again whether the Engine is open.
+func (e *Engine) startSending(ctx context.Context) (sent func(), err error) {
+	if sent, err = e.throttle.startSending(ctx); err != nil {
+		return nil, err
+	}
+	if err = e.keys.checkOpen(); err != nil {
+		sent()
+		return nil, err
+	}
+	return sent, nil
 }
 
 func (e *Engine) completeUpload(ctx context.Context, file File, fileKey, prefix []byte) error {

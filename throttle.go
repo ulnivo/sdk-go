@@ -5,13 +5,15 @@ import (
 	"sync"
 )
 
-// throttle limits how many chunk downloads run at once. It halves on busy answers and recovers one step
-// at a time after as many successes as the current limit, never above its ceiling.
+// throttle limits how many chunks are in flight at once. It halves on busy answers and recovers one step
+// at a time after as many successes as the current limit, never above its ceiling. Of the uploads in flight only
+// some are sent at the same time (startSending).
 type throttle struct {
 	mu        sync.Mutex
 	ceiling   int
 	limit     int
 	inFlight  int
+	sending   int
 	successes int
 	changed   chan struct{}
 }
@@ -46,15 +48,49 @@ func (t *throttle) setCeiling(ceiling int) {
 
 // acquire waits for a free slot.
 func (t *throttle) acquire(ctx context.Context) error {
+	return t.waitFor(ctx, func() bool {
+		if t.inFlight >= t.limit {
+			return false
+		}
+		t.inFlight++
+		return true
+	})
+}
+
+// startSending waits until a chunk that has a slot may go out. The caller calls sent when its last byte is out, or
+// when the attempt ends before that; calling it again does nothing.
+//
+// The server answers a chunk only when it is stored, seconds after the last byte. Chunks that start together also end
+// together, and then nothing is sent until the answers are there. So only half of the chunks in flight (at least one)
+// are sent at the same time, and the other half goes out while the first waits for its answers.
+func (t *throttle) startSending(ctx context.Context) (sent func(), err error) {
+	err = t.waitFor(ctx, func() bool {
+		if t.sending >= (t.limit+1)/2 {
+			return false
+		}
+		t.sending++
+		return true
+	})
+	if err != nil {
+		return nil, err
+	}
+	return sync.OnceFunc(func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.sending--
+		t.broadcast()
+	}), nil
+}
+
+// waitFor returns when take, which runs under the lock, has taken what it wants.
+func (t *throttle) waitFor(ctx context.Context, take func() bool) error {
 	for {
 		t.mu.Lock()
-		if t.inFlight < t.limit {
-			t.inFlight++
-			t.mu.Unlock()
+		taken, changed := take(), t.changed
+		t.mu.Unlock()
+		if taken {
 			return nil
 		}
-		changed := t.changed
-		t.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

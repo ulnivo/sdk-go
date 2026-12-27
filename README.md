@@ -139,6 +139,7 @@ eng.Upload(ctx, f, size, ulnivo.UploadOptions{Name: "app.zip", FolderID: path.ID
 ## Behavior
 
 - Downloads fetch several chunks at once, within the server's `GET /limits`, and halve that on 429 or 503.
+- Uploads keep several chunks in flight, within the same limits. Half of them are sent at a time, so the next ones go out while the server still stores the ones before.
 - Failed requests retry with exponential backoff and jitter and honor `Retry-After`.
 - Uploads seal each chunk once and resend the same bytes after a failure, so a nonce is never reused.
 - Uploads do not resume across restarts; downloads to a folder do.

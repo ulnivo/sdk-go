@@ -44,7 +44,7 @@ type Config struct {
 	Token string
 	// HTTPClient is optional; the default has no overall timeout, so use contexts to bound a transfer.
 	HTTPClient *http.Client
-	// MaxParallelChunks caps chunks in flight per download; 0 means 4. The server's limit also applies.
+	// MaxParallelChunks caps chunks in flight per transfer; 0 means 4. The server's limit also applies.
 	MaxParallelChunks int
 	// Retry sets the attempts and waits for failed requests; zero fields use the defaults.
 	Retry RetryConfig
