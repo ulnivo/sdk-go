@@ -31,6 +31,9 @@ type ListOptions struct {
 
 // ListFiles lists the files of the token's own drive, all pages.
 func (e *Engine) ListFiles(ctx context.Context, opts ListOptions) ([]File, error) {
+	if err := e.keys.checkOpen(); err != nil {
+		return nil, err
+	}
 	var files []File
 	params := api.ListFilesParams{FolderID: opts.FolderID}
 	for {
@@ -75,10 +78,11 @@ func (e *Engine) openFile(fileID, wrappedKey, sealedMetadata string, keyVersion 
 	if err != nil {
 		return nil, meta, fmt.Errorf("%w: wrapped key: %v", ErrDamaged, err)
 	}
-	driveKey, err := e.driveKey(keyVersion)
+	driveKey, err := e.keys.get(keyVersion)
 	if err != nil {
 		return nil, meta, err
 	}
+	defer clear(driveKey)
 	if fileKey, err = crypto.UnwrapKey(driveKey, wrapped, crypto.PurposeFileKey, fileID); err != nil {
 		return nil, meta, fmt.Errorf("%w: file key: %v", ErrDamaged, err)
 	}

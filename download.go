@@ -56,6 +56,9 @@ func (p *downloadPlan) plaintextLen(index int) int64 {
 
 // planDownload fetches the manifest, opens the keys and checks the sizes (WIRE-FORMAT section 6).
 func (e *Engine) planDownload(ctx context.Context, fileID string) (*downloadPlan, error) {
+	if err := e.keys.checkOpen(); err != nil {
+		return nil, err
+	}
 	m, err := e.client.Manifest(ctx, e.driveID, fileID)
 	if err != nil {
 		return nil, err
@@ -269,6 +272,9 @@ func (e *Engine) fetchChunks(ctx context.Context, run *downloadRun) error {
 func (e *Engine) fetchChunk(ctx context.Context, run *downloadRun, index int, buf []byte) error {
 	size := int(run.plan.manifest.Chunks[index].SealedSizeBytes)
 	return retryDamaged(func() error {
+		if err := e.keys.checkOpen(); err != nil {
+			return err
+		}
 		if err := e.throttle.acquire(ctx); err != nil {
 			return err
 		}

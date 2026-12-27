@@ -72,6 +72,8 @@ func main() {
 
 `Download` writes into any `io.WriterAt` if you want to manage the destination yourself.
 
+`Close` erases the keys from memory and may be called at any time. From then on every call that needs a key returns `ErrClosed`, and a transfer that is running ends with `ErrClosed` before its next chunk.
+
 ### Resuming a download
 
 `DownloadToFolder` keeps `<name>.ulnivo-part` and a small `.json` record next to it until the file is complete. If the download stops (error, cancel, crash, app closed), call it again with the same file id and folder: chunks already finished are read back from the part file, checked against the hash recorded when they were written, and skipped; any that no longer match, and all that are missing, are fetched again within the server's limits. If the record is unreadable, the part file has the wrong size or is gone, or the file changed on the server, the download starts over and does not fail. `Progress` counts the finished chunks from the first call. A finished download leaves only the file.

@@ -62,7 +62,7 @@ type RetryConfig struct {
 	MaxDelay    time.Duration
 }
 
-// Engine does transfers for one API token. It is safe for concurrent use until Close.
+// Engine does transfers for one API token. It is safe for concurrent use, and Close may be called at any time.
 type Engine struct {
 	client      *api.Client
 	token       crypto.Token
@@ -104,8 +104,7 @@ func Open(ctx context.Context, cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	e.keys.add(keys)
-	return e, nil
+	return e, e.keys.add(keys)
 }
 
 // clientConfig is the configuration of the API client. The public endpoints need no bearer.
@@ -222,7 +221,8 @@ func (e *Engine) Drive() Drive { return e.drive }
 // Drives are all the drives the token can work in.
 func (e *Engine) Drives() []Drive { return slices.Clone(e.drives) }
 
-// Close wipes the keys from memory. The Engine must not be used afterwards.
+// Close erases the keys from memory. Everything that needs them answers ErrClosed from then on, and a running transfer
+// ends with ErrClosed before its next chunk: a file is never finished without its key. Close does not wait for that.
 func (e *Engine) Close() {
 	e.closeOnce.Do(e.keys.wipe)
 }

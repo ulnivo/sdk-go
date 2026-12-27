@@ -50,6 +50,9 @@ type ListFoldersOptions struct {
 
 // ListFolders lists folders with their decrypted names. It needs the read scope.
 func (e *Engine) ListFolders(ctx context.Context, opts ListFoldersOptions) ([]Folder, error) {
+	if err := e.keys.checkOpen(); err != nil {
+		return nil, err
+	}
 	list, err := e.client.ListFolders(ctx, e.driveID, api.ListFoldersParams{ParentID: opts.ParentID})
 	if err != nil {
 		return nil, scopeError(err, "read", "list folders")
@@ -93,10 +96,11 @@ func (e *Engine) openFolderKey(item api.FolderSummary) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: folder key: %v", ErrDamaged, err)
 	}
-	driveKey, err := e.driveKey(item.KeyVersion)
+	driveKey, err := e.keys.get(item.KeyVersion)
 	if err != nil {
 		return nil, err
 	}
+	defer clear(driveKey)
 	key, err := crypto.UnwrapKey(driveKey, wrapped, crypto.PurposeFolderKey, item.ID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: folder key: %v", ErrDamaged, err)
@@ -134,7 +138,11 @@ func nameHash(driveKey []byte, name string) (string, error) {
 // downloaded. The hash depends on the drive's key, and after a key change a folder keeps its old hash until a browser
 // has moved it, so a miss is checked again against the names in that place. The returned Folder may have no Name.
 func (e *Engine) FindFolder(ctx context.Context, parentID, name string) (Folder, error) {
-	driveKey, _ := e.keys.current()
+	driveKey, _, err := e.keys.current()
+	if err != nil {
+		return Folder{}, err
+	}
+	defer clear(driveKey)
 	hash, err := nameHash(driveKey, name)
 	if err != nil {
 		return Folder{}, err

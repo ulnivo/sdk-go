@@ -41,6 +41,9 @@ func (e *Engine) Upload(ctx context.Context, src io.ReaderAt, size int64, opts U
 	if opts.Name == "" || size < 0 {
 		return File{}, errors.New("ulnivo: upload needs a name and a non-negative size")
 	}
+	if err := e.keys.checkOpen(); err != nil {
+		return File{}, err
+	}
 	if opts.ContentType == "" {
 		opts.ContentType = defaultContentType
 	}
@@ -146,6 +149,9 @@ func (e *Engine) sendChunk(ctx context.Context, fileID string, src io.ReaderAt, 
 	// A busy answer that survived the client's own retries means the gate is tighter than the limits said. The
 	// throttle has already backed off, so the chunk goes again with fewer neighbours instead of failing the upload.
 	for round := 0; ; round++ {
+		if err := e.keys.checkOpen(); err != nil {
+			return 0, err // the finished file could not be locked any more
+		}
 		if err := e.throttle.acquire(ctx); err != nil {
 			return 0, err
 		}
