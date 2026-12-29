@@ -12,7 +12,7 @@ All cryptography runs on your device; the server only sees sealed bytes. The SDK
 go get github.com/ulnivo/sdk-go
 ```
 
-Requires Go 1.24 or newer. The only dependency is `golang.org/x/text` (Unicode normalization for folder name hashes).
+Requires Go 1.25 or newer. The only dependency is `golang.org/x/text` (Unicode normalization for folder name hashes).
 
 ## Usage
 
